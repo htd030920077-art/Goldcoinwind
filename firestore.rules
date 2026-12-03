@@ -216,8 +216,12 @@ service cloud.firestore {
     function validOrder() {
       let o = request.resource.data;
       let c = get(/databases/$(database)/documents/gcwSettings/public).data;
-      return o.kind == 'horizon' && c.config.get('horizonEnabled',true) == true && o.packageId == 'horizon-150' && o.index == -1 && o.name == '48-hour Horizon · 150% total' && o.cost >= 3000000 && o.cost <= 3000000000
-        || o.kind == 'regular' && o.index is int && o.index >= 0 && o.index < c.packages.size()
+      return o.kind == 'special' && c.config.get('specialEnabled',false) == true
+          && request.time < timestamp.value('2026-12-04T23:00:00Z')
+          && o.packageId == 'special-dec5-2026' && o.index == -1 && o.cost == 5000000
+          && o.name == 'Special 5 USDT · 7.5 USDT on 05 Dec 2026'
+        || o.kind == 'horizon' && c.config.get('horizonEnabled',true) == true && o.packageId == 'horizon-150' && o.index == -1 && o.name == '48-hour Horizon · 150% total' && o.cost >= 3000000 && o.cost <= 3000000000
+        || o.kind == 'regular' && request.time >= timestamp.value('2026-12-04T23:00:00Z') && o.index is int && o.index >= 0 && o.index < c.packages.size()
           && c.packages[o.index].id == o.packageId && c.packages[o.index].name == o.name && c.packages[o.index].cost == o.cost
           && c.packages[o.index].enabled == true && o.cost > 20000000;
     }
@@ -245,7 +249,9 @@ service cloud.firestore {
       let p = get(/databases/$(database)/documents/gcwPlayers/$(uid)).data;
       let next = getAfter(/databases/$(database)/documents/gcwPlayers/$(uid)).data;
       let l = getAfter(/databases/$(database)/documents/gcwPlayers/$(uid)/ledger/$(next.lastAuditId)).data;
-      let elapsed = int((request.time.toMillis() - c.startAt.toMillis()) / c.periodMs);
+      let elapsed = c.kind == 'special'
+        ? (request.time.toMillis() >= c.maturityAt ? 1 : 0)
+        : int((request.time.toMillis() - c.startAt.toMillis()) / c.periodMs);
       let periods = elapsed < c.periods ? elapsed : c.periods;
       let amount = (periods - c.paidPeriods) * c.periodAmount;
       return signed() && request.auth.uid == uid && c.uid == uid && c.status == 'active' && p.blocked == false && appOpen()
@@ -452,4 +458,5 @@ service cloud.firestore {
     match /{document=**} { allow read, write: if false; }
   }
 }
+
 
