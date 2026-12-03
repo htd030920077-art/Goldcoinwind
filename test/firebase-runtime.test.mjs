@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-test('readiness loads actual Firebase libraries and parses a valid synthetic service account without database writes', () => {
+test('Firebase readiness works with require(ESM) disabled, using a synthetic credential and no database writes', () => {
   const script = `
     import { generateKeyPairSync } from 'node:crypto';
     import handler from './api/telegram-auth.mjs';
@@ -14,7 +14,7 @@ test('readiness loads actual Firebase libraries and parses a valid synthetic ser
     const response = await handler.fetch(new Request('https://goldcoinwind-telegram.vercel.app/api/telegram-auth'));
     console.log(JSON.stringify({ status: response.status, body: await response.json() }));
   `;
-  const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+  const result = spawnSync(process.execPath, ['--no-experimental-require-module', '--input-type=module', '-e', script], {
     cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8', timeout: 15000
   });
   assert.equal(result.status, 0, result.stderr);
