@@ -4,6 +4,10 @@
     "api/telegram-auth.mjs": {
       "includeFiles": "server/**",
       "maxDuration": 30
+    },
+    "api/bep20-deposit.mjs": {
+      "includeFiles": "server/**",
+      "maxDuration": 30
     }
   }
 }

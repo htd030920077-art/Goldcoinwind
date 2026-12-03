@@ -52,6 +52,18 @@ for(const mode of ['outside','inside','error','html-error']){
   click('button[data-tab=friends]');assert.equal(w.document.querySelector('textarea[readonly]').value,'https://t.me/GoldCoinWin_bot?startapp=ref_GCWtg-12345');
   click('button[data-action=share]');await new Promise(r=>setTimeout(r,10));assert.match(w.__links[0],/^https:\/\/t.me\/share\/url/);
   w.__back();assert.equal(w.document.querySelector('button[data-tab=home]').className,'active');
+  w.GWCloud.state.config.autoBep20Enabled=true;w.GWSpark.backendToken=async()=> 'test-id-token';
+  const payment={id:'BEP-11111111-1111-1111-1111-111111111111',uid:'tg-12345',amountDue:5000123,requestedAmount:5000000,address:'0x'+'1'.repeat(40),status:'pending',expiresAtMs:Date.now()+1800000,paymentUri:'ethereum:test'};
+  const paymentCalls=[];w.fetch=async(url,options)=>{const body=JSON.parse(options.body);paymentCalls.push(body);assert.equal(options.headers.Authorization,'Bearer test-id-token');return {ok:true,json:async()=>({...payment,status:body.action==='check'?'confirmed':'pending'})};};
+  w.GWCloud.state.config.specialEnabled=true;click('button[data-tab=products]');click('[data-action=buy-special]');
+  assert.match(w.document.querySelector('#gw-status').textContent,/Fund your wallet/);
+  const deposit=w.document.querySelector('[data-form=auto-deposit]');assert.ok(deposit,JSON.stringify({errors,html:w.document.querySelector('main').innerHTML.slice(0,1600),config:w.GWCloud.state.config.autoBep20Enabled,status:w.document.querySelector('#gw-status').textContent}));deposit.elements.amount.value='5';deposit.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+  await new Promise(r=>setTimeout(r,30));assert.ok(paymentCalls[0],JSON.stringify({errors,status:w.document.querySelector('#gw-status').textContent,valid:deposit.checkValidity()}));assert.equal(paymentCalls[0].action,'create');assert.equal(paymentCalls[0].amount,'5');
+  assert.match(w.document.querySelector('main').textContent,/5.000123/);assert.match(w.document.querySelector('main').textContent,/not a fee/);assert.ok(w.document.querySelector('#bep20-qr svg'));
+  click('[data-action=check-bep20]');await new Promise(r=>setTimeout(r,30));assert.match(w.document.querySelector('main').textContent,/verified and credited/);
+  w.GWCloud.state.users[0].balance=6000000;click('[data-action=continue-bep20-package]');assert.ok(w.document.querySelector('[data-form=purchase]'));assert.equal(w.document.querySelector('[data-form=purchase] [name=amount]').value,'5');assert.equal(w.document.querySelector('[data-form=purchase] [name=txid]'),null);
+
+
  }
  if(mode!=='inside'){
   click('button[data-tab=products]');assert.ok(w.document.querySelectorAll('main .package-logo').length>0,'public investment packages remain visible before login');

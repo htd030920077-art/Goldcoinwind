@@ -59,3 +59,46 @@ lỗi phiên hết hạn bằng dịch vụ giả lập. Chưa kiểm tra bố c
 
 Tài liệu: https://core.telegram.org/bots/webapps và
 https://firebase.google.com/docs/auth/admin/create-custom-tokens
+
+## Nạp USDT BEP20 có xác minh blockchain
+
+Mã mới trên nhánh Telegram có `api/bep20-deposit.mjs`. Không cần khóa ví hay quyền
+chuyển tiền: máy chủ chỉ đọc blockchain và ghi sổ số dư sau xác minh. Chưa thực hiện
+giao dịch tiền thật khi phát triển/kiểm thử.
+
+- Tạo đơn bằng Firebase ID token; UID lấy từ token đã kiểm tra thu hồi, không lấy từ nội dung gửi lên.
+- Mỗi thành viên chỉ có một đơn đang chờ. Đơn tồn tại 30 phút.
+- Cần chuyển đúng số có phần lẻ đối chiếu (thêm tối đa 0,000999 USDT; tại trần hạn mức có thể giữ số gốc).
+  **Toàn bộ số nhận, kể cả phần lẻ, được cộng vào ví; không thu phí này.**
+- Kiểm tra mạng 56, hợp đồng `0x55d398326f99059ff775485246999027b3197955`,
+  sự kiện Transfer, ví nhận, số lượng 18 số thập phân, block chuẩn, thời gian đơn
+  và ít nhất 12 xác nhận. TXID trước khi tạo đơn hoặc sau thời hạn không tự ghi nhận.
+- Cộng tiền, đánh dấu TXID và ghi lịch sử cùng transaction. Marker `gcwTransfers`
+  dùng chung luồng nạp thủ công để không cộng lại cùng giao dịch.
+- Hoa hồng chỉ áp dụng lần nạp thực đầu tiên theo F1 15%, F2 3%, F3 2% hiện có.
+  Tiền admin cộng/giftcode vẫn không phát sinh hoa hồng nạp.
+- Tự kiểm tra mỗi 20 giây khi thành viên mở Ví → Nạp tiền; admin có thể kiểm tra
+  tại Nạp / rút & ví nạp. **Chưa có lịch quét nền khi mọi người đều đóng ứng dụng.**
+- RPC mặc định `https://bsc-rpc.publicnode.com`; có thể đặt `BSC_RPC_URL` riêng hỗ trợ
+  `eth_getLogs` nếu bị giới hạn. Public BNB dataseed không hỗ trợ truy vấn log này.
+
+Để kích hoạt sau khi triển khai:
+1. Kiểm tra `GET /api/bep20-deposit` có `ready: true`. Secret Firebase giữ nguyên
+   trên Vercel, không đưa vào GitHub hoặc chat.
+2. Xuất bản `firestore.rules` mới cho cùng dự án `goldcoinwin`.
+3. Admin → Thông số ứng dụng → bật **Bật nạp BEP20 tự xác minh**, lưu.
+4. Admin → Nạp / rút & ví nạp → **Kiểm tra backend BEP20**, rồi **Tải / làm mới đơn nạp**.
+5. Kiểm tra đơn/QR trên Telegram trước; chỉ thử tiền thật khi đã quyết định thử.
+   Nếu gặp lỗi, tắt cờ trên để quay lại luồng thủ công; dữ liệu cũ vẫn giữ nguyên.
+
+Giới hạn xác minh: kiểm thử tự động dùng dữ liệu giả lập, không thay thế lần kiểm
+tra vận hành thực tế. Người chuyển sai số, sai mạng hoặc trễ hạn cần admin rà soát;
+không được nhập ID thành viên làm bằng chứng thanh toán. Tránh gửi thêm tiền để
+“thử sửa” một giao dịch chưa rõ trạng thái.
+
+Khi bật tự xác minh, nút mua gói dùng số dư ví. Nếu còn thiếu, giao diện dẫn tới đơn nạp xác minh rồi cho tiếp tục gửi yêu cầu mua gói. Admin duyệt gói theo quy trình hiện có; việc nạp không tự mua gói hoặc trả hoa hồng lần nữa.
+
+Kiểm tra transaction thực trong Firestore emulator (không dùng dự án thật):
+```sh
+npx firebase-tools emulators:exec --only firestore --project demo-goldcoinwind-bep20 --config firebase.bep20-emulator.json "node --test test/bep20-emulator.mjs"
+```

@@ -1,0 +1,28 @@
+(function(){
+'use strict';
+const config=window.GW_TELEGRAM_CONFIG||{},store=window.GWBep20={current:null,orders:[],working:false};
+function endpoint(){const base=new URL(config.authEndpoint||'/api/telegram-auth',location.origin);base.pathname='/api/bep20-deposit';base.search='';base.hash='';return base.href;}
+function key(){return 'gcw-bep20-order-'+(window.GWCloud?.uid||'');}
+function changed(){window.dispatchEvent(new Event('gw-bep20-changed'));}
+async function request(body){
+ if(store.working)throw Error('Đang kiểm tra khoản nạp.');
+ const uid=window.GWCloud?.uid;if(!uid)throw Error('Hãy đăng nhập trước.');
+ store.working=true;
+ try{
+  const token=await GWSpark.backendToken(),controller=new AbortController(),timer=setTimeout(()=>controller.abort(),28000);
+  let response;try{response=await fetch(endpoint(),{method:'POST',credentials:'omit',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(body),signal:controller.signal});}finally{clearTimeout(timer);}
+  let data;try{data=await response.json();}catch{throw Error('Máy chủ nạp chưa được triển khai hoặc đang lỗi. Chưa xác nhận khoản nạp.');}
+  if(!response.ok)throw Error(data.error||'Không thể kiểm tra khoản nạp.');
+  if(data.uid!==uid&&!GWSpark.isAdmin)throw Error('Đơn nạp không thuộc tài khoản đang đăng nhập.');
+  if(!GWSpark.isAdmin&&window.GWCloud.uid===uid){store.current=data;try{localStorage.setItem(key(),data.id);}catch{}}
+  store.lastError='';changed();return data;
+ }catch(e){if(e.name==='AbortError')e=Error('Kết nối quá lâu. Chưa xác nhận nạp; hãy kiểm tra lại.');e.gcwBep20=true;throw e;}
+ finally{store.working=false;}
+}
+store.create=(amount,id)=>request({action:'create',amount,id});
+store.check=(id,txHash='')=>request({action:'check',id,txHash});
+store.health=async()=>{const r=await fetch(endpoint(),{cache:'no-store',signal:AbortSignal.timeout(20000)});const data=await r.json();if(!r.ok||data.ready!==true)throw Error('Backend BEP20 chưa sẵn sàng.');return data;};
+store.restore=async()=>{let id;try{id=localStorage.getItem(key());}catch{}if(/^BEP-[a-f0-9-]{36}$/.test(id||''))return store.check(id);};
+store.resume=()=>{const uid=window.GWCloud?.uid;if(!uid||store.current||store.working||store.restoredUid===uid)return;store.restoredUid=uid;store.restore().catch(e=>{store.lastError=e.message;changed();});};
+window.addEventListener('gw-data-changed',()=>{if(store.current&&store.current.uid!==window.GWCloud?.uid){store.current=null;store.restoredUid='';store.lastError='';changed();}});
+})();

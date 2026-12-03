@@ -1,0 +1,89 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createOrder, verifyTransfer, creditOrder, checkOrder, TOKEN, TRANSFER } from '../server/bep20.mjs';
+import { makeHandler } from '../api/bep20-deposit.mjs';
+
+const now = Date.parse('2026-12-04T00:00:00Z'), id = 'BEP-11111111-1111-1111-1111-111111111111';
+const otherID = 'BEP-22222222-2222-2222-2222-222222222222';
+const txHash = '0x' + 'a'.repeat(64), blockHash = '0x' + 'b'.repeat(64), destination = '0x' + '1'.repeat(40);
+const profile = parent => ({ uid: 'member', name: 'Member', parent, balance: 0, deposited: 0, held: 0, withdrawn: 0, revision: 0, blocked: false, createdAt: 1 });
+function fixture() {
+ const rows = new Map(Object.entries({
+  'gcwPlayers/member':profile('f1'),'gcwPlayers/other':profile(''),
+  'gcwPlayers/f1':profile('f2'),'gcwPlayers/f2':profile('f3'),'gcwPlayers/f3':profile(''),
+  'gcwSettings/public':{config:{autoBep20Enabled:true}},'gcwSettings/control':{mode:'open'},
+  'gcwSettings/payments':{minDeposit:3000000,maxDeposit:3000000000,addresses:{BSC:destination}}
+ }));
+ let queue = Promise.resolve();
+ const snapshot = path => ({exists:rows.has(path),data:()=>structuredClone(rows.get(path))});
+ const ref = path => ({path,get:async()=>snapshot(path)});
+ const db = {doc:ref,runTransaction(fn){const result=queue.then(async()=>{
+   const writes=[];const value=await fn({get:async r=>snapshot(r.path),create:(r,d)=>writes.push(['create',r.path,d]),
+     set:(r,d,options)=>writes.push([options?.merge?'merge':'set',r.path,d]),update:(r,d)=>writes.push(['update',r.path,d])});
+   const next=new Map(rows);for(const [mode,key,data] of writes){if(mode==='create'&&next.has(key))throw Error('Already exists');if(mode==='update'&&!next.has(key))throw Error('Missing');next.set(key,structuredClone(['merge','update'].includes(mode)?{...next.get(key),...data}:data));}
+   rows.clear();for(const [key,value]of next)rows.set(key,value);return value;
+ });queue=result.catch(()=>{});return result;}};
+ const stamp=()=>now;
+ const order={id,uid:'member',amountDue:5000123,requestedAmount:5000000,address:destination,createdAtMs:now,expiresAtMs:now+1800000,startBlock:100,scanCursor:100,status:'pending'};
+ let receipt={transactionHash:txHash,status:'0x1',blockNumber:'0x65',blockHash,logs:[{address:TOKEN,transactionHash:txHash,blockHash,logIndex:'0x2',topics:[TRANSFER,'0x'+'0'.repeat(64),'0x'+destination.slice(2).padStart(64,'0')],data:'0x'+(5000123n*1000000000000n).toString(16)}]};
+ let head='0x70',chain='0x38',canonical={hash:blockHash,timestamp:'0x'+BigInt((now+1000)/1000).toString(16)};
+ const rpc=async(method)=>{switch(method){case'eth_chainId':return chain;case'eth_call':return'0x12';case'eth_blockNumber':return head;case'eth_getTransactionReceipt':return structuredClone(receipt);case'eth_getBlockByNumber':return canonical;case'eth_getLogs':return structuredClone(receipt.logs);default:throw Error(method)}};
+ return {rows,db,stamp,order,rpc,receipt:()=>receipt,setReceipt:r=>receipt=r,setHead:h=>head=h,setChain:c=>chain=c,setCanonical:c=>canonical=c};
+}
+test('exact payment verification rejects wrong chain, asset, recipient, amount, failed/old/reorged transfers',async()=>{
+ const f=fixture();assert.equal((await verifyTransfer({...f,txHash})).pending,false);
+ for(const change of [r=>r.status='0x0',r=>r.blockNumber='0x64',r=>r.logs[0].address='0x'+'2'.repeat(40),r=>r.logs[0].topics[2]='0x'+'3'.repeat(64),r=>r.logs[0].data='0x1',r=>r.logs.push({...r.logs[0]})]){
+  const g=fixture(),r=g.receipt();change(r);g.setReceipt(r);await assert.rejects(verifyTransfer({...g,txHash}));assert.equal(g.rows.get('gcwPlayers/member').balance,0);
+ }
+ const g=fixture();g.setChain('0x1');await assert.rejects(verifyTransfer({...g,txHash}));
+ const h=fixture();h.setCanonical({hash:'0x'+'c'.repeat(64),timestamp:'0x1'});await assert.rejects(verifyTransfer({...h,txHash}));
+ const late=fixture();late.setCanonical({hash:blockHash,timestamp:'0x'+BigInt((now+1801000)/1000).toString(16)});await assert.rejects(verifyTransfer({...late,txHash}));
+ f.setHead('0x66');assert.deepEqual(await verifyTransfer({...f,txHash}),{pending:true,confirmations:2});
+});
+test('invoice reserves a unique exact amount, attaches only to authenticated member, and never credits on creation',async()=>{
+ const f=fixture();f.setHead('0x64');
+ const [a,b]=await Promise.all([createOrder({...f,uid:'member',id,value:'5',now,random:()=>123}),createOrder({...f,uid:'member',id,value:'5',now,random:()=>123})]);
+ assert.equal(a.id,b.id);assert.equal(a.amountDue,5000123);assert.equal(a.paymentUri.includes('5000123000000000000'),true);
+ assert.equal(f.rows.get('gcwPlayers/member').balance,0);
+ let salt=122;const other=await createOrder({...f,uid:'other',id:otherID,value:'5',now,random:()=>++salt});
+ assert.equal(other.amountDue,5000124);assert.equal(f.rows.get('gcwPlayers/other').balance,0);
+ await assert.rejects(createOrder({...f,uid:'other',id,value:'6',now,random:()=>125}));
+});
+test('confirmed transfer credits the full received amount once, records receipt, and pays first-deposit commissions once',async()=>{
+ const f=fixture();f.rows.set('gcwBep20Orders/'+id,f.order);const proof=await verifyTransfer({...f,txHash});
+ const [a,b]=await Promise.all([creditOrder({...f,uid:'member',id,proof}),creditOrder({...f,uid:'member',id,proof})]);
+ assert.equal(a.status,'confirmed');assert.equal(b.status,'confirmed');assert.equal(f.rows.get('gcwPlayers/member').balance,5000123);
+ assert.equal(f.rows.get('gcwPlayers/member').deposited,5000123);assert.equal(f.rows.get('gcwPlayers/member').revision,1);
+ assert.equal(f.rows.get('gcwPlayers/f1').balance,750018);assert.equal(f.rows.get('gcwPlayers/f2').balance,150003);assert.equal(f.rows.get('gcwPlayers/f3').balance,100002);
+ assert.equal(f.rows.get('gcwTeamStats/f1').fundedCount,1);assert.equal(f.rows.get('gcwRequests/'+id).status,'confirmed');
+ f.rows.set('gcwBep20Orders/'+otherID,{...f.order,id:otherID});
+ await assert.rejects(creditOrder({...f,uid:'member',id:otherID,proof}),/đã được ghi nhận/);
+ const secondHash='0x'+'d'.repeat(64);await creditOrder({...f,uid:'member',id:otherID,proof:{...proof,txHash:secondHash}});
+ assert.equal(f.rows.get('gcwPlayers/member').balance,10000246);assert.equal(f.rows.get('gcwPlayers/f1').balance,750018);
+ assert.equal(f.rows.get('gcwTeamStats/f1').fundedCount,1);
+});
+test('scan identifies a transfer but other users, blocked accounts and insufficient confirmation cannot credit it',async()=>{
+ const f=fixture();f.rows.set('gcwBep20Orders/'+id,f.order);
+ await assert.rejects(checkOrder({...f,uid:'other',id,now}),/Không tìm thấy/);
+ assert.equal((await checkOrder({...f,uid:'member',id,now})).status,'confirmed');
+ const b=fixture();b.rows.set('gcwBep20Orders/'+id,b.order);b.rows.get('gcwPlayers/member').blocked=true;
+ await assert.rejects(checkOrder({...b,uid:'member',id,now}));assert.equal(b.rows.get('gcwPlayers/member').balance,0);
+});
+test('HTTP authenticates revoked-aware Firebase tokens, ignores spoofed UID and requires server-generated proofs',async()=>{
+ const f=fixture();f.setHead('0x64');let checks=0;
+ const handler=makeHandler({getServices:async()=>({...f,auth:{async verifyIdToken(token,revoked){checks++;assert.equal(revoked,true);return{uid:'member'};}}}),getRPC:()=>f.rpc});
+ const req=(body,auth=true)=>handler.fetch(new Request('https://test/api/bep20-deposit',{method:'POST',headers:{'Content-Type':'application/json',...(auth?{Authorization:'Bearer '+'x'.repeat(30)}:{})},body:JSON.stringify(body)}));
+ assert.equal((await req({action:'create'},false)).status,401);assert.equal(checks,0);
+ const created=await req({action:'create',id,amount:'5',uid:'other',proof:{pending:false}});assert.equal(created.status,200);assert.equal((await created.json()).uid,'member');
+ assert.equal((await req({action:'credit',proof:{pending:false}})).status,400);
+ assert.equal((await req({action:'check',id})).status,429);
+ assert.equal(f.rows.get('gcwPlayers/member').balance,0);
+});
+
+test('the configured maximum can use an exact amount and an expired completed scan stops repeated log queries',async()=>{
+ const f=fixture();f.setHead('0x64');const top=await createOrder({...f,uid:'member',id,value:'3000',now});assert.equal(top.amountDue,3000000000);
+ const g=fixture();g.rows.set('gcwBep20Orders/'+id,g.order);g.setCanonical({hash:blockHash,timestamp:'0x'+BigInt((now+1801000)/1000).toString(16)});
+ let logs=0;const rpc=async(m,p)=>{if(m==='eth_getLogs'){logs++;return [];}return g.rpc(m,p);};
+ const first=await checkOrder({...g,rpc,uid:'member',id,now:now+1802000});assert.equal(first.expired,true);assert.equal(first.searchComplete,true);
+ await checkOrder({...g,rpc,uid:'member',id,now:now+1802000});assert.equal(logs,1);assert.equal(g.rows.get('gcwPlayers/member').balance,0);
+});

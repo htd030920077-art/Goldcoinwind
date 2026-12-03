@@ -8,7 +8,7 @@ let admin = await readFile(new URL('adminandanh.html', root), 'utf8');
 // Authentication stays separate: Telegram for players, email for administrators.
 const modules = ['payments.js', 'shared-store.js', 'firebase-config.js', 'assets.js',
   'spark-domain.js', 'spark-investments.js', 'spark-launch.js', 'spark-payments.js',
-  'spark-extensions.js', 'spark-review.js', 'spark-repository.js', 'ledger-events.js'];
+  'spark-extensions.js', 'spark-review.js', 'spark-repository.js', 'ledger-events.js', 'bep20-client.js'];
 
 for (const name of modules) {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
