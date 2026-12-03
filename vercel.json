@@ -2,7 +2,10 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
     "api/telegram-auth.mjs": {
-      "includeFiles": "server/**",
+      "includeFiles": [
+        "server/**",
+        "node_modules/**"
+      ],
       "maxDuration": 30
     }
   }

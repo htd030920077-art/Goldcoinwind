@@ -1,6 +1,6 @@
 import { PublicError, telegramLogin, validateInitData } from '../server/telegram.mjs';
 
-const VERSION = 'telegram-auth-2';
+const VERSION = 'telegram-auth-3';
 const required = ['TELEGRAM_BOT_TOKEN', 'FIREBASE_SERVICE_ACCOUNT_JSON'];
 
 // Use the Web Standard handler supported by Vercel, without Node response helpers.
@@ -19,8 +19,19 @@ export default {
       if (origin) headers['Access-Control-Allow-Origin'] = origin;
       if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
       if (request.method === 'GET') {
-        return json({ service: 'telegram-auth', version: VERSION, status: 'running',
-          configured: required.every(key => !!process.env[key]) });
+        const configured = required.every(key => !!process.env[key]);
+        if (!configured) return json({ service: 'telegram-auth', version: VERSION, status: 'running', configured: false });
+        // This readiness check does not read a user, write data, or mint a token.
+        // It verifies the actual deployed module and parses the stored credential.
+        try {
+          const firebase = await import('../server/firebase.mjs');
+          firebase.services();
+          return json({ service: 'telegram-auth', version: VERSION, status: 'ready', configured: true, firebase: 'ready' });
+        } catch (error) {
+          const code = String(error.code || error.name || 'Error').slice(0, 80);
+          console.error('Firebase readiness failed:', code);
+          return json({ service: 'telegram-auth', version: VERSION, status: 'error', configured: true, firebase: 'unavailable', code }, 503);
+        }
       }
       if (request.method !== 'POST') return json({ error: 'Chỉ chấp nhận POST.' }, 405);
       if (!/^application\/json(?:;|$)/i.test(request.headers.get('content-type') || ''))

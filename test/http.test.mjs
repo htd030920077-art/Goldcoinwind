@@ -21,7 +21,7 @@ test('health route works with the real Web Request/Response contract and no Fire
   delete process.env.TELEGRAM_BOT_TOKEN; delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
   const res = await request('GET');
   assert.equal(res.status, 200); assert.equal(res.headers.get('cache-control'), 'no-store');
-  assert.deepEqual(await res.json(), { service: 'telegram-auth', version: 'telegram-auth-2', status: 'running', configured: false });
+  assert.deepEqual(await res.json(), { service: 'telegram-auth', version: 'telegram-auth-3', status: 'running', configured: false });
 }));
 test('rejects unapproved origins, supports CORS preflight and refuses unsupported methods', async () => {
   assert.equal((await request('POST', { origin: 'https://attacker.example' })).status, 403);
