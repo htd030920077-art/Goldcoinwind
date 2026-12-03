@@ -188,7 +188,7 @@ service cloud.firestore {
       let c = getAfter(/databases/$(database)/documents/gcwReferralCounts/$(inviter)).data;
       let before = exists(/databases/$(database)/documents/gcwReferralCounts/$(inviter))
         ? get(/databases/$(database)/documents/gcwReferralCounts/$(inviter)).data.count : 0;
-      return signed() && request.auth.uid == uid
+      return signed() && request.auth.token.get('telegram_verified', false) == true && request.auth.uid == uid
         && request.time < timestamp.value('2026-12-04T23:00:00Z')
         && p.createdAt < timestamp.value('2026-12-04T23:00:00Z')
         && p.parent == inviter && uid != inviter && p.blocked == false
@@ -347,9 +347,7 @@ service cloud.firestore {
     match /gcwPlayers/{uid} {
       allow get: if admin() || signed() && request.auth.uid == uid;
       allow list: if admin();
-      allow create: if signed() && (admin() || request.auth.uid == uid && operational('registration') && request.resource.data.email == request.auth.token.email
-          && request.resource.data.registrationDevice is string
-          && getAfter(/databases/$(database)/documents/gcwDevices/$(request.resource.data.registrationDevice)).data.uid == uid)
+      allow create: if admin()
         && player(request.resource.data, uid) && emptyWallet(request.resource.data)
         && request.resource.data.blocked == false && request.resource.data.muted == false
         && request.resource.data.revision == 0 && request.resource.data.lastAuditId == ''
@@ -462,6 +460,7 @@ service cloud.firestore {
     match /{document=**} { allow read, write: if false; }
   }
 }
+
 
 
 
