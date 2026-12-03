@@ -1,0 +1,455 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signed() { return request.auth != null; }
+    function admin() {
+      return signed()
+        && exists(/databases/$(database)/documents/gcwAdmins/$(request.auth.uid))
+        && get(/databases/$(database)/documents/gcwAdmins/$(request.auth.uid)).data.enabled == true;
+    }
+    function money(v) { return v is int && v >= 0 && v <= 1000000000000000; }
+    function player(d, uid) {
+      return d.keys().hasOnly(['uid','name','email','phone','balance','held','deposited','withdrawn','blocked','muted','claims','parent','code','spinCredits','spinsSpent','spinHistory','revision','lastAuditId','createdAt','updatedAt','registrationGeo','registrationDevice','adminNote'])
+        && (!('registrationGeo' in d) || d.registrationGeo is map
+          && d.registrationGeo.keys().hasOnly(['ip','countryCode','country','source','verified'])
+          && d.registrationGeo.ip is string && d.registrationGeo.ip.size() <= 45
+          && d.registrationGeo.countryCode is string && d.registrationGeo.countryCode.matches('[A-Z]{2}')
+          && d.registrationGeo.country is string && d.registrationGeo.country.size() <= 100
+          && d.registrationGeo.source == 'ipwho.is-browser' && d.registrationGeo.verified == false)
+        && (!('adminNote' in d) || d.adminNote is string && d.adminNote.size() <= 1000)
+        && (!('registrationDevice' in d) || d.registrationDevice is string && d.registrationDevice.matches('[a-f0-9-]{36}'))
+        && d.uid == uid && d.name is string && d.name.size() > 0 && d.name.size() <= 60
+        && d.email is string && d.email.size() <= 254 && d.phone is string && d.phone.size() <= 30
+        && money(d.balance) && money(d.held) && money(d.deposited) && money(d.withdrawn)
+        && d.blocked is bool && d.muted is bool && d.claims == [] && d.parent is string && (d.parent == '' || d.parent != uid && exists(/databases/$(database)/documents/gcwPlayers/$(d.parent)))
+        && d.code == 'GCW' + uid && d.spinCredits == 0 && d.spinsSpent == 0 && d.spinHistory == []
+        && d.revision is int && d.revision >= 0 && d.lastAuditId is string
+        && d.createdAt is timestamp && d.updatedAt == request.time;
+    }
+    function emptyWallet(d) { return d.balance == 0 && d.held == 0 && d.deposited == 0 && d.withdrawn == 0; }
+    function finance(d) { return [d.balance, d.held, d.deposited, d.withdrawn]; }
+    function loggedWallet(uid) {
+      let id = request.resource.data.lastAuditId;
+      let a = getAfter(/databases/$(database)/documents/gcwAudit/$(id)).data;
+      return id != resource.data.lastAuditId && a.actor == request.auth.uid && a.playerId == uid
+        && a.before == finance(resource.data) && a.after == finance(request.resource.data)
+        && a.createdAt == request.time;
+    }
+    function operational(feature) {
+      return (!exists(/databases/$(database)/documents/gcwSettings/control)
+        || get(/databases/$(database)/documents/gcwSettings/control).data.mode == 'open'
+          && get(/databases/$(database)/documents/gcwSettings/control).data[feature] == true)
+        && (!exists(/databases/$(database)/documents/gcwSettings/public)
+          || get(/databases/$(database)/documents/gcwSettings/public).data.config.maintenance == false);
+    }
+    function giftCredit(uid, code) {
+      let g = get(/databases/$(database)/documents/gcwGiftcodes/$(code)).data;
+      let after = getAfter(/databases/$(database)/documents/gcwGiftcodes/$(code)).data;
+      let p = get(/databases/$(database)/documents/gcwPlayers/$(uid)).data;
+      let next = getAfter(/databases/$(database)/documents/gcwPlayers/$(uid)).data;
+      let ledger = getAfter(/databases/$(database)/documents/gcwPlayers/$(uid)/ledger/$('gift-' + code)).data;
+      return signed() && uid == request.auth.uid && operational('giftcodes') && p.blocked == false
+        && g.enabled == true && g.consumedBy == '' && g.expiresAt > request.time
+        && after.consumedBy == uid && after.usedAt == request.time
+        && next.diff(p).affectedKeys().hasOnly(['balance','revision','lastAuditId','updatedAt'])
+        && money(next.balance) && next.balance == p.balance + g.amount
+        && next.revision == p.revision + 1 && next.updatedAt == request.time
+        && next.lastAuditId == 'gift-' + code
+        && ledger.uid == uid && ledger.amount == g.amount && ledger.ref == code
+        && ledger.createdAt == request.time && ledger.type == 'Gift code'
+        && ledger.keys().hasOnly(['uid','amount','held','ref','reason','createdAt','type']);
+    }
+    match /gcwSettings/control {
+      allow read: if true;
+      allow create, update: if admin()
+        && request.resource.data.keys().hasOnly(['mode','message','registration','packages','referrals','wheel','chat','giftcodes','revision','actor','updatedAt'])
+        && request.resource.data.mode in ['open','maintenance','closed']
+        && request.resource.data.message is string && request.resource.data.message.size() <= 1000
+        && request.resource.data.registration is bool && request.resource.data.packages is bool
+        && request.resource.data.referrals is bool && request.resource.data.wheel is bool
+        && request.resource.data.chat is bool && request.resource.data.giftcodes is bool
+        && request.resource.data.actor == request.auth.uid && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+    match /gcwGiftcodes/{code} {
+      allow get: if signed();
+      allow list: if admin();
+      allow create: if admin() && code.matches('[A-Z0-9-]{6,40}')
+        && request.resource.data.keys().hasOnly(['amount','enabled','consumedBy','createdAt','expiresAt','actor'])
+        && money(request.resource.data.amount) && request.resource.data.amount > 0
+        && request.resource.data.enabled == true && request.resource.data.consumedBy == ''
+        && request.resource.data.actor == request.auth.uid && request.resource.data.createdAt == request.time
+        && request.resource.data.expiresAt is timestamp && request.resource.data.expiresAt > request.time;
+      allow update: if admin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['enabled'])
+          && request.resource.data.enabled is bool && resource.data.consumedBy == ''
+        || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['consumedBy','usedAt'])
+          && giftCredit(request.auth.uid, code);
+      allow delete: if false;
+    }
+    function appOpen() {
+      return (!exists(/databases/$(database)/documents/gcwSettings/control)
+        || get(/databases/$(database)/documents/gcwSettings/control).data.mode == 'open')
+        && (!exists(/databases/$(database)/documents/gcwSettings/public)
+          || get(/databases/$(database)/documents/gcwSettings/public).data.config.maintenance == false);
+    }
+    function validAddress(n, a) {
+      return a is string && (n == 'BSC' && a.matches('0x[0-9a-fA-F]{40}')
+        || n == 'TRC20' && a.matches('T[1-9A-HJ-NP-Za-km-z]{33}')
+        || n == 'SOLANA' && a.matches('[1-9A-HJ-NP-Za-km-z]{32,44}')
+        || n == 'TON' && a.matches('([EU]Q[A-Za-z0-9_-]{46}|0:[0-9a-fA-F]{64})'));
+    }
+    function validHash(n, h) {
+      return h is string && (n == 'BSC' && h.matches('0x[0-9a-fA-F]{64}')
+        || n == 'TRC20' && h.matches('[0-9a-fA-F]{64}')
+        || n == 'SOLANA' && h.matches('[1-9A-HJ-NP-Za-km-z]{64,88}')
+        || n == 'TON' && h.matches('([0-9a-fA-F]{64}|[A-Za-z0-9_+/-]{43}=?)'));
+    }
+    function reservation(uid, id) {
+      let r = getAfter(/databases/$(database)/documents/gcwRequests/$(id)).data;
+      let c = get(/databases/$(database)/documents/gcwSettings/payments).data;
+      let p = get(/databases/$(database)/documents/gcwPlayers/$(uid)).data;
+      let next = getAfter(/databases/$(database)/documents/gcwPlayers/$(uid)).data;
+      let daily = getAfter(/databases/$(database)/documents/gcwPlayers/$(uid)/withdrawDays/$(string(r.day))).data;
+      let used = exists(/databases/$(database)/documents/gcwPlayers/$(uid)/withdrawDays/$(string(r.day)))
+        ? get(/databases/$(database)/documents/gcwPlayers/$(uid)/withdrawDays/$(string(r.day))).data.amount : 0;
+      return signed() && request.auth.uid == uid && appOpen() && p.blocked == false && p.deposited > 0
+        && !exists(/databases/$(database)/documents/gcwRequests/$(id))
+        && r.uid == uid && r.kind == 'withdraw' && r.status == 'pending'
+        && r.day == int((request.time.toMillis() + 3600000) / 86400000)
+        && money(r.amount) && r.amount >= c.minWithdraw && r.amount <= c.maxWithdraw
+        && r.amount >= 2000000 && r.amount <= 2000000000
+        && r.createdAt == request.time && r.updatedAt == request.time
+        && validAddress(r.network, r.address) && r.txid == ''
+        && next.diff(p).affectedKeys().hasOnly(['balance','held','revision','lastAuditId','updatedAt'])
+        && money(next.balance) && next.balance == p.balance - r.amount
+        && next.held == p.held + r.amount && money(next.held)
+        && next.revision == p.revision + 1 && next.lastAuditId == 'request-' + id && next.updatedAt == request.time
+        && daily.keys().hasOnly(['uid','day','amount','lastRequest','updatedAt'])
+        && daily.uid == uid && daily.day == r.day && daily.lastRequest == id && daily.updatedAt == request.time
+        && daily.amount == used + r.amount && daily.amount <= c.dailyCap && daily.amount <= 5000000000;
+    }
+    match /gcwSettings/payments {
+      allow read: if true;
+      allow create, update: if admin()
+        && request.resource.data.keys().hasOnly(['version','minWithdraw','maxWithdraw','dailyCap','minDeposit','maxDeposit','addresses','revision','actor','updatedAt'])
+        && money(request.resource.data.minWithdraw) && request.resource.data.minWithdraw >= 2000000
+        && money(request.resource.data.maxWithdraw) && request.resource.data.maxWithdraw <= 2000000000
+        && request.resource.data.maxWithdraw >= request.resource.data.minWithdraw
+        && money(request.resource.data.dailyCap) && request.resource.data.dailyCap <= 5000000000
+        && request.resource.data.dailyCap >= request.resource.data.maxWithdraw
+        && money(request.resource.data.minDeposit) && request.resource.data.minDeposit >= 3000000
+        && money(request.resource.data.maxDeposit) && request.resource.data.maxDeposit <= 3000000000
+        && request.resource.data.maxDeposit >= request.resource.data.minDeposit
+        && request.resource.data.addresses.keys().hasOnly(['BSC'])
+        && validAddress('BSC',request.resource.data.addresses.BSC)
+        && request.resource.data.actor == request.auth.uid && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+    match /gcwTransfers/{id} {
+      allow read: if admin();
+      allow create: if admin() && request.resource.data.actor == request.auth.uid && request.resource.data.createdAt == request.time;
+      allow update, delete: if false;
+    }
+    match /gcwRequests/{id} {
+      allow get: if admin() || signed() && (!exists(/databases/$(database)/documents/gcwRequests/$(id)) || resource.data.uid == request.auth.uid);
+      allow list: if admin() || signed() && resource.data.uid == request.auth.uid;
+      allow create: if signed() && appOpen()
+        && request.resource.data.keys().hasOnly(['uid','kind','amount','network','address','txid','status','reviewRequired','day','note','createdAt','updatedAt'])
+        && request.resource.data.uid == request.auth.uid && request.resource.data.network == 'BSC' && request.resource.data.status == 'pending'
+        && request.resource.data.note == '' && request.resource.data.get('reviewRequired',false) is bool && request.resource.data.createdAt == request.time && request.resource.data.updatedAt == request.time
+        && get(/databases/$(database)/documents/gcwPlayers/$(request.auth.uid)).data.blocked == false
+        && (request.resource.data.kind == 'withdraw' && reservation(request.auth.uid,id)
+          && exists(/databases/$(database)/documents/gcwWithdrawalWallets/$(request.resource.data.address)/members/$(request.auth.uid))
+          && request.resource.data.reviewRequired == (get(/databases/$(database)/documents/gcwWithdrawalWallets/$(request.resource.data.address)).data.count >= 3)
+          || request.resource.data.kind == 'deposit' && money(request.resource.data.amount)
+            && request.resource.data.amount >= get(/databases/$(database)/documents/gcwSettings/payments).data.minDeposit
+            && request.resource.data.amount <= get(/databases/$(database)/documents/gcwSettings/payments).data.maxDeposit
+            && request.resource.data.address == get(/databases/$(database)/documents/gcwSettings/payments).data.addresses[request.resource.data.network]
+            && validHash(request.resource.data.network,request.resource.data.txid)
+            && request.resource.data.day == int((request.time.toMillis() + 3600000) / 86400000));
+      allow update: if admin() && resource.data.status == 'pending'
+        && request.resource.data.status in ['confirmed','rejected']
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','note','paidTxid','riskReviewed','actor','updatedAt'])
+        && request.resource.data.actor == request.auth.uid && request.resource.data.updatedAt == request.time
+        && (resource.data.kind != 'withdraw' || request.resource.data.status != 'confirmed'
+          || !exists(/databases/$(database)/documents/gcwWithdrawalWallets/$(resource.data.address.lower()))
+          || get(/databases/$(database)/documents/gcwWithdrawalWallets/$(resource.data.address.lower())).data.count < 3
+          || request.resource.data.riskReviewed == true)
+        && request.resource.data.note is string && request.resource.data.note.size() >= 3 && request.resource.data.note.size() <= 500;
+      allow delete: if false;
+    }
+    function qualifiedReferral(uid, inviter) {
+      let p = get(/databases/$(database)/documents/gcwPlayers/$(uid)).data;
+      let r = getAfter(/databases/$(database)/documents/gcwReferrals/$(uid)).data;
+      let c = getAfter(/databases/$(database)/documents/gcwReferralCounts/$(inviter)).data;
+      let before = exists(/databases/$(database)/documents/gcwReferralCounts/$(inviter))
+        ? get(/databases/$(database)/documents/gcwReferralCounts/$(inviter)).data.count : 0;
+      return signed() && request.auth.uid == uid
+        && request.time < timestamp.value('2026-12-04T23:00:00Z')
+        && p.createdAt < timestamp.value('2026-12-04T23:00:00Z')
+        && p.parent == inviter && uid != inviter && p.blocked == false
+        && !exists(/databases/$(database)/documents/gcwReferrals/$(uid))
+        && r.keys().hasOnly(['uid','inviter','createdAt']) && r.uid == uid && r.inviter == inviter && r.createdAt == request.time
+        && c.keys().hasOnly(['count','lastUid','updatedAt']) && c.count == before + 1
+        && c.lastUid == uid && c.updatedAt == request.time;
+    }
+    match /gcwReferralCodes/{code} {
+      allow get: if true;
+      allow list: if admin();
+      allow create: if signed() && code == 'GCW' + request.auth.uid
+        && request.resource.data.keys().hasOnly(['uid']) && request.resource.data.uid == request.auth.uid
+        && existsAfter(/databases/$(database)/documents/gcwPlayers/$(request.auth.uid));
+      allow update, delete: if false;
+    }
+    match /gcwReferrals/{uid} {
+      allow get: if admin() || signed() && (!exists(/databases/$(database)/documents/gcwReferrals/$(uid)) || request.auth.uid == uid || resource.data.inviter == request.auth.uid);
+      allow list: if admin() || signed() && resource.data.inviter == request.auth.uid;
+      allow create: if qualifiedReferral(uid, request.resource.data.inviter);
+      allow update, delete: if false;
+    }
+    match /gcwReferralCounts/{uid} {
+      allow get: if signed();
+      allow list: if admin();
+      allow create, update: if qualifiedReferral(request.resource.data.lastUid, uid);
+      allow delete: if false;
+    }
+    function validOrder() {
+      let o = request.resource.data;
+      let c = get(/databases/$(database)/documents/gcwSettings/public).data;
+      return o.kind == 'horizon' && c.config.get('horizonEnabled',true) == true && o.packageId == 'horizon-150' && o.index == -1 && o.name == '48-hour Horizon · 150% total' && o.cost >= 3000000 && o.cost <= 3000000000
+        || o.kind == 'regular' && o.index is int && o.index >= 0 && o.index < c.packages.size()
+          && c.packages[o.index].id == o.packageId && c.packages[o.index].name == o.name && c.packages[o.index].cost == o.cost
+          && c.packages[o.index].enabled == true && o.cost > 20000000;
+    }
+    match /gcwOrders/{id} {
+      allow get: if admin() || signed() && (!exists(/databases/$(database)/documents/gcwOrders/$(id)) || resource.data.uid == request.auth.uid);
+      allow list: if admin() || signed() && resource.data.uid == request.auth.uid;
+      allow create: if signed() && appOpen() && id.matches('[A-Za-z0-9-]{1,160}')
+        && request.resource.data.keys().hasOnly(['uid','packageId','index','kind','funding','name','cost','status','createdAt','updatedAt'])
+        && request.resource.data.uid == request.auth.uid && request.resource.data.status == 'pending' && money(request.resource.data.cost)
+        && validOrder() && request.resource.data.get('funding','wallet') in ['wallet','deposit']
+        && (request.resource.data.get('funding','wallet') == 'deposit' || get(/databases/$(database)/documents/gcwPlayers/$(request.auth.uid)).data.balance >= request.resource.data.cost)
+        && get(/databases/$(database)/documents/gcwPlayers/$(request.auth.uid)).data.blocked == false
+        && (!exists(/databases/$(database)/documents/gcwInvestmentState/$(request.auth.uid)) || get(/databases/$(database)/documents/gcwInvestmentState/$(request.auth.uid)).data.active.size() < 3)
+        && (!exists(/databases/$(database)/documents/gcwSettings/control) || get(/databases/$(database)/documents/gcwSettings/control).data.packages == true)
+        && request.resource.data.createdAt == request.time && request.resource.data.updatedAt == request.time;
+      allow update: if admin() && resource.data.status == 'pending'
+        && request.resource.data.status in ['approved','rejected']
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','note','actor','updatedAt'])
+        && request.resource.data.actor == request.auth.uid && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+    function packagePayout(uid, id) {
+      let c = get(/databases/$(database)/documents/gcwContracts/$(id)).data;
+      let n = getAfter(/databases/$(database)/documents/gcwContracts/$(id)).data;
+      let p = get(/databases/$(database)/documents/gcwPlayers/$(uid)).data;
+      let next = getAfter(/databases/$(database)/documents/gcwPlayers/$(uid)).data;
+      let l = getAfter(/databases/$(database)/documents/gcwPlayers/$(uid)/ledger/$(next.lastAuditId)).data;
+      let elapsed = int((request.time.toMillis() - c.startAt.toMillis()) / c.periodMs);
+      let periods = elapsed < c.periods ? elapsed : c.periods;
+      let amount = (periods - c.paidPeriods) * c.periodAmount;
+      return signed() && request.auth.uid == uid && c.uid == uid && c.status == 'active' && p.blocked == false && appOpen()
+        && periods > c.paidPeriods && amount > 0 && money(next.balance)
+        && n.diff(c).affectedKeys().hasOnly(['paidPeriods','paidTotal','status','lastPayoutId','updatedAt'])
+        && n.paidPeriods == periods && n.paidTotal == c.paidTotal + amount
+        && n.status == (periods == c.periods ? 'completed' : 'active') && n.updatedAt == request.time
+        && next.diff(p).affectedKeys().hasOnly(['balance','revision','lastAuditId','updatedAt'])
+        && next.balance == p.balance + amount && next.revision == p.revision + 1 && next.updatedAt == request.time
+        && next.lastAuditId == 'payout-' + id + '-' + string(periods) && n.lastPayoutId == next.lastAuditId
+        && l.keys().hasOnly(['uid','type','amount','held','ref','reason','createdAt'])
+        && l.uid == uid && l.amount == amount && l.ref == id && l.type == 'Package return' && l.held == 0 && l.createdAt == request.time;
+    }
+    function fundedTask(uid, id) {
+      let r = getAfter(/databases/$(database)/documents/gcwPlayers/$(uid)/taskClaims/$(id)).data;
+      let settings = get(/databases/$(database)/documents/gcwSettings/public).data;
+      let task = settings.tasks[r.index];
+      let p = get(/databases/$(database)/documents/gcwPlayers/$(uid)).data;
+      let next = getAfter(/databases/$(database)/documents/gcwPlayers/$(uid)).data;
+      let l = getAfter(/databases/$(database)/documents/gcwPlayers/$(uid)/ledger/$('task-' + id)).data;
+      return signed() && request.auth.uid == uid && p.blocked == false && operational('referrals')
+        && !exists(/databases/$(database)/documents/gcwPlayers/$(uid)/taskClaims/$(id))
+        && r.keys().hasOnly(['uid','taskId','index','amount','createdAt'])
+        && r.uid == uid && r.taskId == id && r.createdAt == request.time && r.index >= 0 && r.index < settings.tasks.size()
+        && task.id == id && task.enabled == true && task.reward == r.amount && r.amount > 0
+        && get(/databases/$(database)/documents/gcwTeamStats/$(uid)).data.fundedCount >= task.count
+        && next.diff(p).affectedKeys().hasOnly(['balance','revision','lastAuditId','updatedAt'])
+        && money(next.balance) && next.balance == p.balance + r.amount && next.revision == p.revision + 1
+        && next.lastAuditId == 'task-' + id && next.updatedAt == request.time
+        && l.keys().hasOnly(['uid','type','amount','held','ref','reason','createdAt'])
+        && l.uid == uid && l.amount == r.amount && l.ref == id && l.type == 'Funded referral task' && l.held == 0 && l.createdAt == request.time;
+    }
+    match /gcwContracts/{id} {
+      allow get: if admin() || signed() && (!exists(/databases/$(database)/documents/gcwContracts/$(id)) || resource.data.uid == request.auth.uid);
+      allow list: if admin() || signed() && resource.data.uid == request.auth.uid;
+      allow create: if admin() && request.resource.data.createdAt == request.time && request.resource.data.startAt == request.time;
+      allow update: if admin() || signed() && resource.data.uid == request.auth.uid && packagePayout(request.auth.uid,id);
+      allow delete: if false;
+    }
+    match /gcwInvestmentState/{uid} {
+      allow get: if admin() || signed() && request.auth.uid == uid;
+      allow list: if admin();
+      allow create: if admin() && request.resource.data.uid == uid && request.resource.data.active is list && request.resource.data.active.size() <= 3;
+      allow update: if admin() && request.resource.data.active is list && request.resource.data.active.size() <= 3
+        || signed() && request.auth.uid == uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active','lastCompleted','updatedAt'])
+          && resource.data.active.hasAny([request.resource.data.lastCompleted])
+          && request.resource.data.active == resource.data.active.removeAll([request.resource.data.lastCompleted])
+          && request.resource.data.updatedAt == request.time && packagePayout(uid,request.resource.data.lastCompleted)
+          && getAfter(/databases/$(database)/documents/gcwContracts/$(request.resource.data.lastCompleted)).data.status == 'completed';
+      allow delete: if false;
+    }
+    match /gcwEarnings/{uid} {
+      allow read: if admin() || signed() && request.auth.uid == uid;
+      allow create, update: if admin();
+      allow delete: if false;
+    }
+    match /gcwFunded/{uid} { allow read, create: if admin(); allow update, delete: if false; }
+    match /gcwTeamStats/{uid} { allow read: if admin() || signed() && request.auth.uid == uid; allow create, update: if admin(); allow delete: if false; }
+    match /gcwTeams/{parent}/members/{uid} {
+      allow read: if admin() || signed() && (request.auth.uid == parent || request.auth.uid == uid);
+      allow create: if admin() || signed() && request.auth.uid == uid && uid != parent
+        && request.resource.data.keys().hasOnly(['uid','name','registeredAt','updatedAt'])
+        && getAfter(/databases/$(database)/documents/gcwPlayers/$(uid)).data.parent == parent
+        && request.resource.data.uid == uid && request.resource.data.name == getAfter(/databases/$(database)/documents/gcwPlayers/$(uid)).data.name
+        && request.resource.data.registeredAt == getAfter(/databases/$(database)/documents/gcwPlayers/$(uid)).data.createdAt
+        && request.resource.data.updatedAt == request.time;
+      allow update: if admin() || signed() && request.auth.uid == uid
+        && get(/databases/$(database)/documents/gcwPlayers/$(uid)).data.parent == parent
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','updatedAt'])
+        && request.resource.data.name == get(/databases/$(database)/documents/gcwPlayers/$(uid)).data.name && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+    match /gcwAdmins/{uid} {
+      allow get: if signed() && (request.auth.uid == uid || admin());
+      allow list: if admin();
+      allow create, update, delete: if false;
+    }
+    match /gcwSettings/public {
+      allow read: if true;
+      allow create, update: if admin()
+        && request.resource.data.keys().hasOnly(['config','packages','tasks','revision','actor','updatedAt'])
+        && request.resource.data.config is map && request.resource.data.packages is list && request.resource.data.tasks is list
+        && request.resource.data.packages.size() <= 100 && request.resource.data.tasks.size() <= 100
+        && request.resource.data.revision is int && request.resource.data.actor == request.auth.uid
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+    match /gcwPlayers/{uid} {
+      allow get: if admin() || signed() && request.auth.uid == uid;
+      allow list: if admin();
+      allow create: if signed() && (admin() || request.auth.uid == uid && operational('registration') && request.resource.data.email == request.auth.token.email
+          && request.resource.data.registrationDevice is string
+          && getAfter(/databases/$(database)/documents/gcwDevices/$(request.resource.data.registrationDevice)).data.uid == uid)
+        && player(request.resource.data, uid) && emptyWallet(request.resource.data)
+        && request.resource.data.blocked == false && request.resource.data.muted == false
+        && request.resource.data.revision == 0 && request.resource.data.lastAuditId == ''
+        && request.resource.data.createdAt == request.time;
+      allow update: if signed() && request.auth.uid == uid && request.resource.data.lastAuditId.matches('payout-.*')
+          && packagePayout(uid,getAfter(/databases/$(database)/documents/gcwPlayers/$(uid)/ledger/$(request.resource.data.lastAuditId)).data.ref)
+        || signed() && request.auth.uid == uid && request.resource.data.lastAuditId.matches('task-.*')
+          && fundedTask(uid,request.resource.data.lastAuditId.replace('task-',''))
+        || signed() && request.auth.uid == uid && request.resource.data.lastAuditId.matches('request-[A-Za-z0-9-]{1,80}')
+          && reservation(uid,request.resource.data.lastAuditId.replace('request-',''))
+        || signed() && request.auth.uid == uid && request.resource.data.lastAuditId.matches('gift-[A-Z0-9-]{6,40}')
+          && giftCredit(uid, request.resource.data.lastAuditId.replace('gift-', ''))
+        || admin() && player(request.resource.data, uid)
+        && request.resource.data.createdAt == resource.data.createdAt && request.resource.data.parent == resource.data.parent
+        && request.resource.data.get('registrationDevice','') == resource.data.get('registrationDevice','')
+        && request.resource.data.get('registrationGeo',{}) == resource.data.get('registrationGeo',{})
+        && request.resource.data.revision == resource.data.revision + 1
+        && (finance(request.resource.data) == finance(resource.data) || loggedWallet(uid));
+      allow delete: if false;
+      match /withdrawDays/{day} {
+        allow read: if admin() || signed() && request.auth.uid == uid;
+        allow create, update: if admin() || signed() && request.auth.uid == uid
+          && day == string(request.resource.data.day) && reservation(uid,request.resource.data.lastRequest);
+        allow delete: if false;
+      }
+      match /gifts/{id} {
+        allow read: if admin() || signed() && request.auth.uid == uid;
+        allow create: if signed() && request.auth.uid == uid && id == 'launch-20261206'
+          && request.time >= timestamp.value('2026-12-04T23:00:00Z')
+          && get(/databases/$(database)/documents/gcwReferralCounts/$(uid)).data.count >= 25
+          && get(/databases/$(database)/documents/gcwPlayers/$(uid)).data.blocked == false
+          && request.resource.data.keys().hasOnly(['uid','packageId','name','description','days','status','mode','value','reason','actor','createdAt'])
+          && request.resource.data.uid == uid && request.resource.data.packageId == 'launch-20261206'
+          && request.resource.data.name == 'Gói giới thiệu 25 thành viên — 50 USDT' && request.resource.data.value == 50000000
+          && request.resource.data.days == 2 && request.resource.data.status == 'active' && request.resource.data.mode == 'catalogue'
+          && request.resource.data.actor == uid && request.resource.data.createdAt == request.time
+        || admin() && request.resource.data.uid == uid && request.resource.data.status == 'active'
+          && request.resource.data.mode == 'catalogue' && request.resource.data.actor == request.auth.uid
+          && request.resource.data.createdAt == request.time;
+        allow update: if admin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','contractId'])
+          && resource.data.status != 'revoked' && request.resource.data.status in ['active','paused','revoked'];
+        allow delete: if false;
+      }
+      match /commissions/{id} { allow read: if admin() || signed() && request.auth.uid == uid; allow create: if admin(); allow update, delete: if false; }
+      match /taskClaims/{id} { allow read: if admin() || signed() && request.auth.uid == uid; allow create: if fundedTask(uid,id); allow update, delete: if false; }
+      match /ledger/{id} {
+        allow read: if admin() || signed() && request.auth.uid == uid;
+        allow create: if admin() && request.resource.data.uid == uid && request.resource.data.createdAt == request.time
+          || signed() && request.auth.uid == uid && id == 'gift-' + request.resource.data.ref
+            && giftCredit(uid, request.resource.data.ref)
+          || signed() && request.auth.uid == uid && id.matches('payout-.*') && packagePayout(uid,request.resource.data.ref)
+          || signed() && request.auth.uid == uid && id == 'task-' + request.resource.data.ref && fundedTask(uid,request.resource.data.ref);
+        allow update, delete: if false;
+      }
+    }
+    match /gcwAudit/{id} {
+      allow read: if admin();
+      allow create: if admin() && request.resource.data.actor == request.auth.uid
+        && request.resource.data.createdAt == request.time && request.resource.data.kind is string
+        && request.resource.data.reason is string && request.resource.data.reason.size() >= 3
+        && request.resource.data.reason.size() <= 500;
+      allow update, delete: if false;
+    }
+    match /gcwDepositCommissions/{uid} {
+      allow read: if admin() || signed() && uid == request.auth.uid;
+      allow create: if admin() && request.resource.data.uid == uid && request.resource.data.actor == request.auth.uid && request.resource.data.createdAt == request.time;
+      allow update, delete: if false;
+    }
+    match /gcwDevices/{id} {
+      allow get: if signed();
+      allow list: if admin();
+      allow create: if signed() && id.matches('[a-f0-9-]{36}')
+        && request.resource.data.keys().hasOnly(['uid','createdAt'])
+        && request.resource.data.uid == request.auth.uid && request.resource.data.createdAt == request.time
+        && getAfter(/databases/$(database)/documents/gcwPlayers/$(request.auth.uid)).data.registrationDevice == id;
+      allow update, delete: if false;
+    }
+    match /gcwWithdrawalWallets/{address} {
+      allow get: if signed();
+      allow list: if admin();
+      function validCounter() {
+        return signed() && address.matches('0x[0-9a-f]{40}')
+          && request.resource.data.keys().hasOnly(['address','network','count','updatedAt'])
+          && request.resource.data.address == address && request.resource.data.network == 'BSC'
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.count is int && request.resource.data.count > 0
+          && !exists(/databases/$(database)/documents/gcwWithdrawalWallets/$(address)/members/$(request.auth.uid))
+          && getAfter(/databases/$(database)/documents/gcwWithdrawalWallets/$(address)/members/$(request.auth.uid)).data.uid == request.auth.uid
+          && get(/databases/$(database)/documents/gcwPlayers/$(request.auth.uid)).data.blocked == false;
+      }
+      allow create: if admin() || validCounter() && request.resource.data.count == 1;
+      allow update: if admin() || validCounter() && request.resource.data.count == resource.data.count + 1;
+      allow delete: if false;
+      match /members/{uid} {
+        allow get: if admin() || signed() && uid == request.auth.uid;
+        allow list: if admin();
+        allow create: if admin() || signed() && uid == request.auth.uid && address.matches('0x[0-9a-f]{40}')
+          && request.resource.data.keys().hasOnly(['uid','address','createdAt'])
+          && request.resource.data.uid == uid && request.resource.data.address == address
+          && request.resource.data.createdAt == request.time
+          && get(/databases/$(database)/documents/gcwPlayers/$(uid)).data.blocked == false
+          && getAfter(/databases/$(database)/documents/gcwWithdrawalWallets/$(address)).data.count
+            == (exists(/databases/$(database)/documents/gcwWithdrawalWallets/$(address))
+              ? get(/databases/$(database)/documents/gcwWithdrawalWallets/$(address)).data.count : 0) + 1;
+        allow update, delete: if false;
+      }
+    }
+    // Preserve legacy data without exposing it to players or writing through old clients.
+    match /goldcoin/state { allow get: if admin(); allow list, write: if false; }
+    match /{document=**} { allow read, write: if false; }
+  }
+}
+
