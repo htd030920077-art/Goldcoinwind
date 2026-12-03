@@ -154,7 +154,7 @@ service cloud.firestore {
       allow get: if admin() || signed() && (!exists(/databases/$(database)/documents/gcwRequests/$(id)) || resource.data.uid == request.auth.uid);
       allow list: if admin() || signed() && resource.data.uid == request.auth.uid;
       allow create: if signed() && appOpen()
-        && request.resource.data.keys().hasOnly(['uid','kind','amount','network','address','txid','status','reviewRequired','day','note','createdAt','updatedAt'])
+        && request.resource.data.keys().hasOnly(['uid','kind','amount','network','address','txid','memberId','status','reviewRequired','day','note','createdAt','updatedAt'])
         && request.resource.data.uid == request.auth.uid && request.resource.data.network == 'BSC' && request.resource.data.status == 'pending'
         && request.resource.data.note == '' && request.resource.data.get('reviewRequired',false) is bool && request.resource.data.createdAt == request.time && request.resource.data.updatedAt == request.time
         && get(/databases/$(database)/documents/gcwPlayers/$(request.auth.uid)).data.blocked == false
@@ -165,7 +165,9 @@ service cloud.firestore {
             && request.resource.data.amount >= get(/databases/$(database)/documents/gcwSettings/payments).data.minDeposit
             && request.resource.data.amount <= get(/databases/$(database)/documents/gcwSettings/payments).data.maxDeposit
             && request.resource.data.address == get(/databases/$(database)/documents/gcwSettings/payments).data.addresses[request.resource.data.network]
-            && validHash(request.resource.data.network,request.resource.data.txid)
+            && (validHash(request.resource.data.network,request.resource.data.txid)
+              || request.resource.data.txid == '' && request.resource.data.get('memberId','') == request.auth.uid)
+            && request.resource.data.get('memberId',request.auth.uid) == request.auth.uid
             && request.resource.data.day == int((request.time.toMillis() + 3600000) / 86400000));
       allow update: if admin() && resource.data.status == 'pending'
         && request.resource.data.status in ['confirmed','rejected']
@@ -175,6 +177,8 @@ service cloud.firestore {
           || !exists(/databases/$(database)/documents/gcwWithdrawalWallets/$(resource.data.address.lower()))
           || get(/databases/$(database)/documents/gcwWithdrawalWallets/$(resource.data.address.lower())).data.count < 3
           || request.resource.data.riskReviewed == true)
+        && (resource.data.kind != 'deposit' || request.resource.data.status != 'confirmed'
+          || validHash(resource.data.network, request.resource.data.paidTxid))
         && request.resource.data.note is string && request.resource.data.note.size() >= 3 && request.resource.data.note.size() <= 500;
       allow delete: if false;
     }
@@ -458,5 +462,6 @@ service cloud.firestore {
     match /{document=**} { allow read, write: if false; }
   }
 }
+
 
 
