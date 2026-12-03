@@ -18,12 +18,12 @@ export async function runTransaction(db,fn){return fn({get:getDoc,set(){},update
 `;
 
 test('player UI with mocked Telegram and Firebase services',async()=>{
-for(const mode of ['outside','inside','error']){
+for(const mode of ['outside','inside','error','html-error']){
  const dom=new JSDOM(fs.readFileSync(root+'/index.html','utf8'),{url:'https://gcw.test/',runScripts:'outside-only',pretendToBeVisual:true});
  const w=dom.window;const errors=[];w.addEventListener('error',e=>errors.push(e.error?.message||e.message));
  w.structuredClone=structuredClone;w.AbortController=AbortController;
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true};w.HTMLDialogElement.prototype.close=function(){this.open=false};
- w.fetch=async()=>({ok:mode!=='error',json:async()=>mode==='error'?{error:'Phiên Telegram đã hết hạn.'}:{token:'test',uid:'tg-12345',telegramId:'12345',name:'Đức',username:'duc'}});
+ w.fetch=async()=>({status:mode==='html-error'?500:mode==='error'?401:200,ok:!['error','html-error'].includes(mode),json:async()=>{if(mode==='html-error')throw Error('HTML error page');return mode==='error'?{error:'Phiên Telegram đã hết hạn.'}:{token:'test',uid:'tg-12345',telegramId:'12345',name:'Đức',username:'duc'};}});
  w.__mods={};
  for(const [key,code,names] of [['app',appModule,['getApps','initializeApp']],['auth',authModule,['inMemoryPersistence','getAuth','setPersistence','onAuthStateChanged','signInWithCustomToken','signOut']],['firestore',firestoreModule,['getFirestore','serverTimestamp','doc','collection','query','where','orderBy','limit','onSnapshot','getDoc','getDocs','runTransaction']]]){
   w.__mods[key]=w.eval('(function(){'+code.replaceAll('export ','')+';return {'+names.join(',')+'}})()');
@@ -36,13 +36,19 @@ for(const mode of ['outside','inside','error']){
  for(let i=0;i<100;i++){await new Promise(r=>setTimeout(r,10));if(mode==='outside'||['ready','error'].includes(w.GWTelegram.status))break;}
  const click=selector=>{const el=w.document.querySelector(selector);assert.ok(el,selector);el.click()};
  if(mode==='outside'){assert.ok(w.document.querySelector('[data-telegram-open]'));assert.equal(w.document.querySelector('input[type=email]'),null);}
- else if(mode==='error'){assert.match(w.document.querySelector('main').textContent,/Phiên Telegram đã hết hạn/);}
+ else if(['error','html-error'].includes(mode)){assert.match(w.document.querySelector('main').textContent,mode==='error'?/Phiên Telegram đã hết hạn/:/HTTP 500/);}
  else{
   assert.equal(w.GWTelegram.status,'ready',w.GWSpark.error);assert.equal(w.GWCloud.uid,'tg-12345');
   click('button[data-tab=me]');assert.match(w.document.querySelector('main').textContent,/@duc/);
   click('button[data-tab=friends]');assert.equal(w.document.querySelector('textarea[readonly]').value,'https://t.me/GoldCoinWin_bot?startapp=ref_GCWtg-12345');
   click('button[data-action=share]');await new Promise(r=>setTimeout(r,10));assert.match(w.__links[0],/^https:\/\/t.me\/share\/url/);
   w.__back();assert.equal(w.document.querySelector('button[data-tab=home]').className,'active');
+ }
+ if(mode!=='inside'){
+  click('button[data-tab=products]');assert.ok(w.document.querySelectorAll('main .package-logo').length>0,'public investment packages remain visible before login');
+  assert.equal(w.document.querySelector('main .telegram-gate'),null,'auth gate does not replace the packages page');
+  click('button[data-tab=wallet]');assert.equal(w.document.querySelector('input[name=amount]'),null,'anonymous visitors cannot submit financial requests');
+  click('button[data-tab=me]');assert.ok(w.document.querySelector('main .telegram-gate'));
  }
  assert.deepEqual(errors,[]);console.log('PASS DOM smoke:',mode);w.close();
 }

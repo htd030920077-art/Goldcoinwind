@@ -1,30 +1,61 @@
-import { services } from '../server/firebase.mjs';
-import { PublicError, telegramLogin } from '../server/telegram.mjs';
+import { PublicError, telegramLogin, validateInitData } from '../server/telegram.mjs';
 
-export default async function handler(req, res) {
-  const origin = req.headers.origin;
-  const allowed = (process.env.ALLOWED_ORIGINS || 'https://goldcoinwind.xyz').split(',').map(s => s.trim());
-  res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('Vary', 'Origin');
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  if (origin && !allowed.includes(origin)) return res.status(403).json({ error: 'Nguồn truy cập không được phép.' });
-  if (origin) res.setHeader('Access-Control-Allow-Origin', origin);
-  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-  if (req.method === 'OPTIONS') return res.status(204).end();
-  if (req.method !== 'POST') { res.setHeader('Allow', 'POST, OPTIONS'); return res.status(405).json({ error: 'Chỉ chấp nhận POST.' }); }
-  if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || ''))
-    return res.status(415).json({ error: 'Cần dữ liệu JSON.' });
-  if (!process.env.TELEGRAM_BOT_TOKEN)
-    return res.status(503).json({ error: 'Đăng nhập Telegram chưa được cấu hình trên máy chủ.' });
-  try {
-    const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
-    if (!body || typeof body.initData !== 'string') throw new PublicError(400, 'Thiếu dữ liệu Telegram.');
-    const result = await telegramLogin({ ...services(), botToken: process.env.TELEGRAM_BOT_TOKEN, initData: body.initData });
-    return res.status(200).json(result);
-  } catch (error) {
-    // Do not log initData, tokens, credentials, or full request bodies.
-    if (!(error instanceof PublicError)) console.error('Telegram auth failed:', error.code || error.name);
-    return res.status(error.status || 503).json({ error: error instanceof PublicError ? error.message : 'Không thể đăng nhập lúc này. Hãy thử lại.' });
+const VERSION = 'telegram-auth-2';
+const required = ['TELEGRAM_BOT_TOKEN', 'FIREBASE_SERVICE_ACCOUNT_JSON'];
+
+// Use the Web Standard handler supported by Vercel, without Node response helpers.
+export default {
+  async fetch(request) {
+    const origin = request.headers.get('origin');
+    const allowed = (process.env.ALLOWED_ORIGINS || 'https://goldcoinwind.xyz,https://goldcoinwind-telegram.vercel.app')
+      .split(',').map(s => s.trim()).filter(Boolean);
+    const headers = { 'Cache-Control': 'no-store', Vary: 'Origin',
+      'X-Content-Type-Options': 'nosniff',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type' };
+    const json = (body, status = 200) => Response.json(body, { status, headers });
+    try {
+      if (origin && !allowed.includes(origin)) return json({ error: 'Địa chỉ web chưa được cho phép trong ALLOWED_ORIGINS.' }, 403);
+      if (origin) headers['Access-Control-Allow-Origin'] = origin;
+      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
+      if (request.method === 'GET') {
+        return json({ service: 'telegram-auth', version: VERSION, status: 'running',
+          configured: required.every(key => !!process.env[key]) });
+      }
+      if (request.method !== 'POST') return json({ error: 'Chỉ chấp nhận POST.' }, 405);
+      if (!/^application\/json(?:;|$)/i.test(request.headers.get('content-type') || ''))
+        return json({ error: 'Cần dữ liệu JSON.' }, 415);
+      const missing = required.filter(key => !process.env[key]);
+      if (missing.length) return json({ error: 'Máy chủ thiếu cấu hình: ' + missing.join(', ') }, 503);
+      if (Number(request.headers.get('content-length')) > 20000)
+        return json({ error: 'Dữ liệu đăng nhập quá lớn.' }, 413);
+      const raw = await request.text();
+      if (Buffer.byteLength(raw) > 20000) return json({ error: 'Dữ liệu đăng nhập quá lớn.' }, 413);
+      let body;
+      try { body = JSON.parse(raw); } catch { return json({ error: 'Dữ liệu JSON không hợp lệ.' }, 400); }
+      if (!body || typeof body.initData !== 'string') throw new PublicError(400, 'Thiếu dữ liệu Telegram.');
+      // Reject unsigned data before loading Firebase or accessing the database.
+      validateInitData(body.initData, process.env.TELEGRAM_BOT_TOKEN);
+      let firebase;
+      try { firebase = await import('../server/firebase.mjs'); }
+      catch (error) {
+        console.error('Telegram dependency failed:', error.code || error.name);
+        return json({ error: 'Không nạp được dịch vụ Firebase trên máy chủ.', code: 'FIREBASE_RUNTIME_IMPORT_FAILED' }, 503);
+      }
+      let backend;
+      try { backend = firebase.services(); }
+      catch (error) {
+        console.error('Firebase configuration failed:', error.code || error.name);
+        return json({ error: 'Khóa Firebase trên máy chủ không hợp lệ. Kiểm tra FIREBASE_SERVICE_ACCOUNT_JSON và FIREBASE_PROJECT_ID.',
+          code: 'FIREBASE_CONFIGURATION_INVALID' }, 503);
+      }
+      const result = await telegramLogin({ ...backend, botToken: process.env.TELEGRAM_BOT_TOKEN, initData: body.initData });
+      return json(result);
+    } catch (error) {
+      if (error instanceof PublicError) return json({ error: error.message }, error.status);
+      // Never log request bodies, initData, environment values or private keys.
+      console.error('Telegram auth failed:', error.code || error.name);
+      return json({ error: 'Không thể kết nối Firebase để đăng nhập. Vui lòng thử lại.', code: 'FIREBASE_LOGIN_FAILED' }, 503);
+    }
   }
-}
+};

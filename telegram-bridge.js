@@ -34,7 +34,10 @@
               body: JSON.stringify({ initData: app.initData }), signal: controller.signal });
           } finally { clearTimeout(timer); }
           let data;
-          try { data = await response.json(); } catch { throw Error('Máy chủ đăng nhập Telegram chưa sẵn sàng.'); }
+          try { data = await response.json(); } catch {
+            if (response.status >= 500) throw Error('Máy chủ đăng nhập gặp lỗi HTTP ' + response.status + '. Bạn vẫn có thể xem danh sách gói. Vui lòng thử đăng nhập lại sau.');
+            throw Error('Không đọc được phản hồi đăng nhập (HTTP ' + response.status + ').');
+          }
           if (!response.ok) throw Error(data.error || 'Không thể đăng nhập Telegram.');
           if (typeof data.token !== 'string' || typeof data.telegramId !== 'string')
             throw Error('Máy chủ trả về dữ liệu không hợp lệ.');
