@@ -11,7 +11,7 @@ export function query(r){return {...r,isQuery:true}}
 export const where=()=>({}),orderBy=()=>({}),limit=()=>({});
 const profile={uid:'tg-12345',name:'Đức',email:'',phone:'',balance:0,held:0,deposited:0,withdrawn:0,blocked:false,parent:'',code:'GCWtg-12345',revision:0,createdAt:1,updatedAt:1};
 function snap(r){let data;if(r.path==='gcwSettings/public')data={...window.GW_INITIAL,revision:1};if(r.path==='gcwPlayers/tg-12345')data=profile;return {id:r.path.split('/').pop(),exists:()=>!!data,data:()=>data,docs:[],size:0}}
-export function onSnapshot(r,cb){cb(snap(r));return ()=>{}}
+export function onSnapshot(r,cb){cb(snap(r));if(r.path==='gcwPlayers/tg-12345/ledger')window.__pushLedger=rows=>cb({docs:rows.map(row=>({id:row.id,data:()=>({...row,createdAt:1})}))});return ()=>{}}
 export async function getDoc(r){return snap(r)}
 export async function getDocs(){return {docs:[],size:0}}
 export async function runTransaction(db,fn){return fn({get:getDoc,set(){},update(){}})}
@@ -39,6 +39,15 @@ for(const mode of ['outside','inside','error','html-error']){
  else if(['error','html-error'].includes(mode)){assert.match(w.document.querySelector('main').textContent,mode==='error'?/Phiên Telegram đã hết hạn/:/HTTP 500/);}
  else{
   assert.equal(w.GWTelegram.status,'ready',w.GWSpark.error);assert.equal(w.GWCloud.uid,'tg-12345');
+  const granted={id:'CREDIT-test',uid:'tg-12345',amount:1250000,held:0,type:'Admin credit',source:'admin-credit'};
+  w.__pushLedger([granted]);
+  assert.match(w.document.querySelector('#gw-status').textContent,/Administrator added/);
+  assert.ok(!w.document.querySelector('#gw-status').textContent.toLowerCase().includes('deposit'));
+  w.__pushLedger([granted,{id:'deposit-verified',uid:'tg-12345',amount:2000000,held:0,type:'Deposit approved'}]);
+  assert.match(w.document.querySelector('#gw-status').textContent,/deposit.*confirmed/);
+  click('button[data-tab=wallet]');click('button[data-wallet=history]');
+  assert.match(w.document.querySelector('main').textContent,/Administrator credit/);
+
   click('button[data-tab=me]');assert.match(w.document.querySelector('main').textContent,/@duc/);
   click('button[data-tab=friends]');assert.equal(w.document.querySelector('textarea[readonly]').value,'https://t.me/GoldCoinWin_bot?startapp=ref_GCWtg-12345');
   click('button[data-action=share]');await new Promise(r=>setTimeout(r,10));assert.match(w.__links[0],/^https:\/\/t.me\/share\/url/);

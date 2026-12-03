@@ -6,7 +6,8 @@
     "node": ">=22.22.2"
   },
   "scripts": {
-    "test": "node --test test/*.test.mjs test/*.test.cjs"
+    "test": "node --test test/*.test.mjs test/*.test.cjs",
+    "sync:admin": "node scripts/sync-admin-core.mjs"
   },
   "dependencies": {
     "firebase-admin": "^14.5.1"
