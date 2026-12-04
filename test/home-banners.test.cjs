@@ -7,7 +7,7 @@ test('carousel supports rotation, swipe, keyboard, pause and reduced motion',()=
  for(const reduced of [false,true]){
   const dom=new JSDOM('<html lang="en"><body><main></main></body></html>',{runScripts:'outside-only',pretendToBeVisual:true});const w=dom.window;let callbacks=new Map(),seq=0;w.matchMedia=()=>({matches:reduced});w.setTimeout=(f,ms)=>{callbacks.set(++seq,{f,ms});return seq;};w.clearTimeout=id=>callbacks.delete(id);
   w.eval(fs.readFileSync(path.join(__dirname,'../home-banners.js'),'utf8'));
-  const root=w.document.querySelector('main');root.innerHTML=w.GWHomeBanners.html({language:'en',packages:true,horizon:true,referrals:true,giftcodes:true,highest:{},name:'Top <safe>',price:'1,000 USDT',schedule:'30 days',openAt:1796684400000});const opened=[];w.GWHomeBanners.mount(root,id=>opened.push(id));
+  const root=w.document.querySelector('main');root.innerHTML=w.GWHomeBanners.html({language:'en',packages:true,horizon:true,referrals:true,giftcodes:true,highest:{},name:'Top <safe>',price:'1,000 USDT',schedule:'30 days',openAt:1796857200000});const opened=[];w.GWHomeBanners.mount(root,id=>opened.push(id));
   assert.equal(root.querySelectorAll('[data-promo-open]').length,4);assert.equal(root.querySelectorAll('[data-promo-open][tabindex="0"]').length,1);assert.equal(root.querySelector('safe'),null);
   const tick=()=>{const t=[...callbacks].find(([,v])=>v.ms===6000);assert.ok(t);callbacks.delete(t[0]);t[1].f();};
   if(reduced)assert.equal([...callbacks.values()].filter(t=>t.ms===6000).length,0);else{tick();assert.equal(root.querySelector('.gw-promo-count').textContent,'2 / 4');}

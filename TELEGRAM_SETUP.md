@@ -13,7 +13,7 @@ quản lý tiền và dữ liệu cũ được giữ nguyên. Chỉ bổ sung h�
 - Chỉ ghi ref khi tạo tài khoản mới; không ghi đè ref hoặc số dư khi mở lại link.
 - Tạo hồ sơ, đội nhóm và lượt ref trong một transaction. Một tài khoản Telegram chỉ
   được tính một lần. Đây không phải xác minh một người thật duy nhất.
-- Giữ hạn chót thưởng ra mắt hiện tại `2026-12-07T23:00:00Z` và các quy tắc tài chính.
+- Giữ hạn chót thưởng ra mắt hiện tại `2026-12-09T23:00:00Z` và các quy tắc tài chính.
 - Tài khoản web cũ vẫn nguyên dữ liệu. Chưa tự liên kết/chuyển tiền từ tài khoản web
   sang Telegram vì chưa có quyết định chuyển đổi và bằng chứng sở hữu cả hai tài khoản.
 - QR chuyển tiền và việc admin duyệt thanh toán tiếp tục như cũ. Link checkout cũ
@@ -103,9 +103,9 @@ Kiểm tra transaction thực trong Firestore emulator (không dùng dự án th
 npx firebase-tools emulators:exec --only firestore --project demo-goldcoinwind-bep20 --config firebase.bep20-emulator.json "node --test test/bep20-emulator.mjs"
 ```
 
-## Lịch ra mắt ngày 08/12/2026
+## Lịch ra mắt ngày 10/12/2026
 
-Mốc thống nhất là 00:00 ngày 08/12/2026 UTC+1 (`2026-12-07T23:00:00Z`). Mở bán gói thường và hoàn trả gói đặc biệt 5 USDT được dời đến mốc này. Chương trình mời 25 người vẫn nhận lượt đăng ký trước mốc mới; nhận gói ra mắt từ mốc mới. ID gói/quà giữ nguyên để bảo toàn đơn cũ và chống nhận trùng. Gói đặc biệt cũ có maturityAt ngày 05/12 được tính hiệu lực thành 08/12 trong cả giao diện và quy tắc nhận tiền; không sửa số tiền đã trả. Gói 150% sau 48 giờ và lịch hằng ngày giữ nguyên. Cần xuất bản quy tắc Firestore mới.
+Mốc thống nhất là 00:00 ngày 10/12/2026 UTC+1 (`2026-12-09T23:00:00Z`). Mở bán gói thường và hoàn trả gói đặc biệt 10 USDT được dời đến mốc này. Chương trình mời 25 người vẫn nhận lượt đăng ký trước mốc mới; nhận gói ra mắt từ mốc mới. ID gói/quà giữ nguyên để bảo toàn đơn cũ và chống nhận trùng. Gói đặc biệt cũ có maturityAt ngày 05/12 hoặc 08/12 được tính hiệu lực thành 10/12 trong cả giao diện và quy tắc nhận tiền; không sửa số tiền đã trả. Gói 150% sau 48 giờ và lịch hằng ngày giữ nguyên. Cần xuất bản quy tắc Firestore mới.
 
 ## Lời chào /start
 

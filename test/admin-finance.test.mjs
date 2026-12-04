@@ -77,8 +77,8 @@ for (const file of ['index.html', 'adminandanh.html']) {
     const contract = data.get('gcwContracts/order-new-special');
     assert.equal(contract.principal,10*SCALE);
     assert.equal(contract.totalPayout,15*SCALE);
-    assert.equal(contract.maturityAt,Date.parse('2026-12-07T23:00:00Z'));
-    data.set('gcwOrders/legacy',{uid:'member',packageId:special,kind:'special',cost:5*SCALE,status:'pending',name:'Special 5 USDT · 7.5 USDT on 08 Dec 2026'});
+    assert.equal(contract.maturityAt,Date.parse('2026-12-09T23:00:00Z'));
+    data.set('gcwOrders/legacy',{uid:'member',packageId:special,kind:'special',cost:5*SCALE,status:'pending',name:'Special 5 USDT · 7.5 USDT on 10 Dec 2026'});
     await admin.reviewPackage('legacy','approved','Approve existing order');
     assert.equal(data.get('gcwContracts/order-legacy').totalPayout,7.5*SCALE);
     assert.match(data.get('gcwContracts/order-legacy').name,/Special 5 USDT/);

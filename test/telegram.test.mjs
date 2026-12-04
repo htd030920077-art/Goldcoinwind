@@ -86,7 +86,7 @@ test('blocked Firestore users and disabled Auth users never receive a token', as
   await assert.rejects(disabled.login()); assert.equal(disabled.minted(), 0);
 });
 test('referrals after the launch deadline join the team but do not increase launch counts', async () => {
-  const f = fixture(inviter), later = Date.parse('2026-12-08T01:00:00Z');
+  const f = fixture(inviter), later = Date.parse('2026-12-10T01:00:00Z');
   await f.login(signed({ auth_date: String(later / 1000), start_param: 'ref_GCWparent' }), later);
   assert.ok(f.rows.has('gcwTeams/parent/members/tg-12345'));
   assert.equal(f.rows.has('gcwReferralCounts/parent'), false);
@@ -98,8 +98,8 @@ test('self-referral is rejected before writing a profile', async () => {
 });
 
 
-test('registrations between old Dec 5 and new Dec 8 deadlines count; exact new boundary does not', async () => {
-  const middle = Date.parse('2026-12-06T12:00:00Z'), boundary = Date.parse('2026-12-07T23:00:00Z');
+test('registrations between old Dec 5 and new Dec 10 deadlines count; exact new boundary does not', async () => {
+  const middle = Date.parse('2026-12-08T12:00:00Z'), boundary = Date.parse('2026-12-09T23:00:00Z');
   const before = fixture(inviter);await before.login(signed({auth_date:String(middle/1000),start_param:'ref_GCWparent'}),middle);
   assert.equal(before.rows.get('gcwReferralCounts/parent').count,1);
   const after = fixture(inviter);await after.login(signed({auth_date:String(boundary/1000),start_param:'ref_GCWparent'}),boundary);
