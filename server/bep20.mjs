@@ -139,15 +139,15 @@ export async function creditOrder({ db, stamp, uid, id, proof }) {
     const amount = order.amountDue;
     if (!wallet(p).every(Number.isSafeInteger) || !Number.isSafeInteger(p.balance + amount) || p.balance + amount > MAX || p.deposited + amount > MAX)
       throw new PublicError(409, 'Số dư vượt giới hạn. Cần admin kiểm tra.');
-    const markerRef = db.doc('gcwDepositCommissions/' + uid), fundedRef = db.doc('gcwFunded/' + uid);
+    const markerRef = db.doc('gcwDepositCommissions/' + id), fundedRef = db.doc('gcwFunded/' + uid);
     const [marker, funded] = await Promise.all([tx.get(markerRef), tx.get(fundedRef)]);
     const first = p.deposited === 0, uplines = []; let parent = p.parent;
     const seen = new Set([uid]);
-    if (first && !marker.exists) for (let level = 1; level <= 3 && parent && !seen.has(parent); level++) {
+    if (!marker.exists) for (let level = 1; level <= 3 && parent && !seen.has(parent); level++) {
       seen.add(parent);
       const [up, earned] = await Promise.all([tx.get(db.doc('gcwPlayers/' + parent)), tx.get(db.doc('gcwEarnings/' + parent))]);
       if (!up.exists) break;
-      const user = up.data(), rate = [15, 3, 2][level - 1], reward = Number(BigInt(amount) * BigInt(rate) / 100n);
+      const user = up.data(), rate = [10, 3, 2][level - 1], reward = Number(BigInt(amount) * BigInt(rate) / 100n);
       if (!user.blocked && reward) {
         if (!Number.isSafeInteger(user.balance + reward) || user.balance + reward > MAX) throw new PublicError(409, 'Số dư cấp trên vượt giới hạn.');
         uplines.push({ uid: parent, p: user, earned: earned.data() || { direct: 0, indirect: 0, total: 0 }, level, rate, reward });
@@ -170,17 +170,17 @@ export async function creditOrder({ db, stamp, uid, id, proof }) {
       note: 'Blockchain verified', actor: 'server:bep20', createdAt: date, updatedAt: date });
     const completed = { ...order, status: 'confirmed', txHash: proof.txHash, confirmations: proof.confirmations };
     tx.update(orderRef, { status: 'confirmed', txHash: proof.txHash, confirmations: proof.confirmations, updatedAt: date });
-    if (first && !marker.exists) tx.create(markerRef, { uid, requestId: id, actor: 'server:bep20', createdAt: date });
+    if (!marker.exists) tx.create(markerRef, { uid, requestId: id, actor: 'server:bep20', createdAt: date });
     for (const up of uplines) {
       const key = op + '-F' + up.level, before = wallet(up.p), next = wallet(up.p); next[0] += up.reward;
       tx.update(db.doc('gcwPlayers/' + up.uid), { balance: next[0], revision: up.p.revision + 1, lastAuditId: key, updatedAt: date });
       tx.create(db.doc(`gcwPlayers/${up.uid}/ledger/${key}`), { uid: up.uid, type: 'Referral commission', amount: up.reward, held: 0, ref: id,
-        reason: 'F' + up.level + ' first real deposit', createdAt: date });
+        reason: 'F' + up.level + ' confirmed deposit', createdAt: date });
       tx.create(db.doc(`gcwPlayers/${up.uid}/commissions/${key}`), { buyerUid: uid, buyerName: p.name, orderId: id, level: up.level,
         percent: up.rate, amount: up.reward, createdAt: date });
       tx.set(db.doc('gcwEarnings/' + up.uid), { direct: up.earned.direct + (up.level === 1 ? up.reward : 0),
         indirect: up.earned.indirect + (up.level === 1 ? 0 : up.reward), total: up.earned.total + up.reward, updatedAt: date });
-      audit(key, up.uid, 'First verified deposit referral commission', before, next);
+      audit(key, up.uid, 'Verified deposit referral commission', before, next);
     }
     if (statsRef) {
       tx.create(fundedRef, { uid, parent: p.parent, createdAt: date });

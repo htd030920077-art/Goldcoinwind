@@ -116,3 +116,17 @@ Máy chủ cập nhật mô tả mặc định tiếng Anh, danh sách lệnh, m
 /start, /help và /open trong chat riêng nhận lời chào có tên đã escape HTML, các nút mở game trong Telegram và cộng đồng. /start ref_GCW... giữ ref bằng link Main Mini App có startapp; backend vẫn xác minh initData như cũ. Việc gửi /start không tạo hồ sơ hoặc cộng tiền. Cập nhật cũ hơn 15 phút bị bỏ qua; không xóa hàng đợi Telegram.
 
 Phản hồi gửi qua JSON webhook theo Bot API: không gọi gửi tin hàng loạt, không thử bằng chat thật khi kiểm thử. Nút Kiểm tra lời chào bot kiểm tra webhook hiện tại; để xác nhận giao tin thực tế cần gửi /start trong Telegram. Không cần đổi quy tắc Firestore.
+
+
+## Chính sách gói và số dư mới
+
+- Gói 150%/48 giờ ngừng nhận lượt mua mới. Hợp đồng cũ giữ lịch và số tiền đã chốt.
+- Gói 15 USDT (`daily-15-v2`): 0,45 USDT sau mỗi 24 giờ, trong 90 ngày; tổng 40,5 USDT.
+- Gói danh mục từ 50 USDT: 17% giá trị gói sau mỗi 15 ngày, trong 120 ngày (8 kỳ); tổng 136% giá trị gói.
+- Không hoàn thêm vốn ngoài các kỳ trả nêu trên. Không sửa số tiền/kỳ đã ghi nhận của hợp đồng đang chạy.
+- Mốc mở bán gói mới vẫn là 00:00 ngày 10/12/2026 UTC+1. Gói đặc biệt 10 → 15 USDT giữ điều kiện riêng hiện tại.
+- Người chơi nạp tiền vào ví rồi mua qua `POST /api/investments`. Máy chủ kiểm tra Firebase ID token có kiểm tra thu hồi, giá và trạng thái gói, số dư, bảo trì và tối đa 3 hợp đồng. Trừ ví và kích hoạt hợp đồng trong cùng transaction; thời gian tính từ lúc mua thành công bằng đồng hồ máy chủ. Gửi lại cùng mã BUY không trừ lần hai.
+- Hợp đồng lưu periodMs, periodAmount, periods và totalPayout. Các kỳ đã đến hạn được thu khi người chơi mở ứng dụng/nhận tiền; chưa có cron tự chi vào ví khi toàn bộ người chơi ngoại tuyến. Firestore dùng thời gian máy chủ chặn nhận sớm và chống trả lại kỳ đã nhận.
+- Hoa hồng 10% / 3% / 2% trên mọi giao dịch nạp thành công, có biên nhận riêng từng đơn nạp. TXID đã ghi nhận không tính lại. Không trả hoa hồng lúc mua gói, nhận giftcode hoặc admin cộng số dư. Thống kê người nạp lần đầu vẫn chỉ tăng một lần cho mỗi thành viên.
+- Rút tiền yêu cầu từng có khoản nạp được xác nhận và đã kích hoạt ít nhất một hợp đồng trả phí. Nạp tiền hoặc nhận gói miễn phí riêng lẻ không mở quyền rút. Hoàn tất gói không xóa lịch sử kích hoạt trả phí.
+- Cần xuất bản `firestore.rules` mới: chặn tạo đơn mua từ client cũ và thêm điều kiện gói trả phí khi rút. Backend mua gói dùng Firebase Admin hiện có; không cần cung cấp thêm khóa bí mật.

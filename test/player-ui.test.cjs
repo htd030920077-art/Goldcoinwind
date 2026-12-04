@@ -56,7 +56,7 @@ for(const mode of ['outside','inside','error','html-error']){
   click('[data-promo-step="1"]');assert.equal(w.document.querySelector('.gw-promo-count').textContent,'2 / 4');
   click('[data-promo-open=friends]');assert.ok(w.document.querySelector('[data-promo-anchor=friends]'));
   click('button[data-tab=home]');click('[data-promo-dot="2"]');click('[data-promo-open=giftcode]');assert.equal(w.document.activeElement.name,'code');
-  click('button[data-tab=home]');click('[data-promo-dot="0"]');click('[data-promo-open=horizon]');assert.equal(w.document.activeElement.dataset.promoAnchor,'horizon');
+  click('button[data-tab=home]');click('[data-promo-dot="0"]');click('[data-promo-open="daily-15-v2"]');assert.equal(w.document.activeElement.dataset.planId,'daily-15-v2');
   click('button[data-tab=home]');const highest=w.GWSparkLaunch.catalogue(w.GWCloud.state.packages).filter(p=>p.enabled).sort((a,b)=>b.cost-a.cost)[0];
   click('[data-promo-dot="3"]');assert.match(w.document.querySelector('[data-promo-open=highest]').textContent,new RegExp(w.GWI18n.money(highest.cost).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')));click('[data-promo-open=highest]');assert.equal(w.document.activeElement.dataset.planId,highest.id);
   w.GWCloud.state.config.autoBep20Enabled=true;w.GWSpark.backendToken=async()=> 'test-id-token';
@@ -69,6 +69,21 @@ for(const mode of ['outside','inside','error','html-error']){
   assert.match(w.document.querySelector('main').textContent,/10.000123/);assert.match(w.document.querySelector('main').textContent,/not a fee/);assert.ok(w.document.querySelector('#bep20-qr svg'));
   click('[data-action=check-bep20]');await new Promise(r=>setTimeout(r,30));assert.match(w.document.querySelector('main').textContent,/verified and credited/);
   w.GWCloud.state.users[0].balance=11000000;click('[data-action=continue-bep20-package]');assert.ok(w.document.querySelector('[data-form=purchase]'));assert.equal(w.document.querySelector('[data-form=purchase] [name=amount]').value,'10');assert.equal(w.document.querySelector('[data-form=purchase] [name=txid]'),null);
+  w.document.querySelector('dialog[open]').close();
+  w.Date.now=()=>1796857200000+1000;
+  w.GWCloud.state.users[0].balance=20000000;
+  w.fetch=async(url,options)=>{const body=JSON.parse(options.body);paymentCalls.push(body);assert.match(url,/\/api\/investments$/);assert.equal(body.action,'buy');return {ok:true,json:async()=>({id:body.id,uid:'tg-12345',status:'approved',contractId:'order-'+body.id})};};
+  click('button[data-tab=products]');
+  assert.equal(w.document.querySelector('[data-action=buy-horizon]'),null);
+  assert.match(w.document.querySelector('[data-plan-id="daily-15-v2"]').textContent,/90 days/);
+  assert.match(w.document.querySelector('[data-plan-id="p3"]').textContent,/every 15 days/);
+  click('[data-action=buy-package][data-id="daily-15-v2"]');
+  const purchase=w.document.querySelector('[data-form=purchase]');purchase.elements.ack.checked=true;
+  purchase.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await new Promise(r=>setTimeout(r,30));
+  const bought=paymentCalls.find(row=>row.action==='buy');assert.equal(bought.packageId,'daily-15-v2');assert.equal(bought.expectedCost,15000000);assert.match(bought.id,/^BUY-/);
+  w.GWCloud.state.users[0].deposited=20000000;click('button[data-tab=wallet]');click('[data-wallet=withdraw]');
+  assert.equal(w.document.querySelector('[data-form=withdraw] [type=submit]').disabled,true);
+  assert.match(w.document.querySelector('main').textContent,/Activate a paid investment/);
 
 
  }

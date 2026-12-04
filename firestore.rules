@@ -104,6 +104,12 @@ service cloud.firestore {
         || n == 'SOLANA' && h.matches('[1-9A-HJ-NP-Za-km-z]{64,88}')
         || n == 'TON' && h.matches('([0-9a-fA-F]{64}|[A-Za-z0-9_+/-]{43}=?)'));
     }
+    function hasPaidInvestment(uid) {
+      return exists(/databases/$(database)/documents/gcwInvestmentState/$(uid))
+        && get(/databases/$(database)/documents/gcwInvestmentState/$(uid)).data.get('firstOrderId','') != ''
+        && (get(/databases/$(database)/documents/gcwInvestmentState/$(uid)).data.get('firstInvestmentCost',0) > 0
+          || get(/databases/$(database)/documents/gcwInvestmentState/$(uid)).data.get('firstOrderId','') == 'legacy');
+    }
     function reservation(uid, id) {
       let r = getAfter(/databases/$(database)/documents/gcwRequests/$(id)).data;
       let c = get(/databases/$(database)/documents/gcwSettings/payments).data;
@@ -112,7 +118,7 @@ service cloud.firestore {
       let daily = getAfter(/databases/$(database)/documents/gcwPlayers/$(uid)/withdrawDays/$(string(r.day))).data;
       let used = exists(/databases/$(database)/documents/gcwPlayers/$(uid)/withdrawDays/$(string(r.day)))
         ? get(/databases/$(database)/documents/gcwPlayers/$(uid)/withdrawDays/$(string(r.day))).data.amount : 0;
-      return signed() && request.auth.uid == uid && appOpen() && p.blocked == false && p.deposited > 0
+      return signed() && request.auth.uid == uid && appOpen() && p.blocked == false && p.deposited > 0 && hasPaidInvestment(uid)
         && !exists(/databases/$(database)/documents/gcwRequests/$(id))
         && r.uid == uid && r.kind == 'withdraw' && r.status == 'pending'
         && r.day == int((request.time.toMillis() + 3600000) / 86400000)
@@ -239,15 +245,8 @@ service cloud.firestore {
     match /gcwOrders/{id} {
       allow get: if admin() || signed() && (!exists(/databases/$(database)/documents/gcwOrders/$(id)) || resource.data.uid == request.auth.uid);
       allow list: if admin() || signed() && resource.data.uid == request.auth.uid;
-      allow create: if signed() && appOpen() && id.matches('[A-Za-z0-9-]{1,160}')
-        && request.resource.data.keys().hasOnly(['uid','packageId','index','kind','funding','name','cost','status','createdAt','updatedAt'])
-        && request.resource.data.uid == request.auth.uid && request.resource.data.status == 'pending' && money(request.resource.data.cost)
-        && validOrder() && request.resource.data.get('funding','wallet') in ['wallet','deposit']
-        && (request.resource.data.get('funding','wallet') == 'deposit' || get(/databases/$(database)/documents/gcwPlayers/$(request.auth.uid)).data.balance >= request.resource.data.cost)
-        && get(/databases/$(database)/documents/gcwPlayers/$(request.auth.uid)).data.blocked == false
-        && (!exists(/databases/$(database)/documents/gcwInvestmentState/$(request.auth.uid)) || get(/databases/$(database)/documents/gcwInvestmentState/$(request.auth.uid)).data.active.size() < 3)
-        && (!exists(/databases/$(database)/documents/gcwSettings/control) || get(/databases/$(database)/documents/gcwSettings/control).data.packages == true)
-        && request.resource.data.createdAt == request.time && request.resource.data.updatedAt == request.time;
+      // New purchases activate atomically in the authenticated investment backend.
+      allow create: if false;
       allow update: if admin() && resource.data.status == 'pending'
         && request.resource.data.status in ['approved','rejected']
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','note','actor','updatedAt'])
