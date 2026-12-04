@@ -98,7 +98,7 @@ export async function telegramLogin({ db, auth, stamp, botToken, initData, now =
         uid, name: p.name, registeredAt: date, updatedAt: date
       });
       // Preserve the existing launch deadline. Later referrals still join the team.
-      if (now < Date.parse('2026-12-04T23:00:00Z')) {
+      if (now < Date.parse('2026-12-07T23:00:00Z')) {
         tx.create(db.doc('gcwReferrals/' + uid), { uid, inviter: parent, createdAt: date });
         tx.set(countRef, { count: (count.data()?.count || 0) + 1, lastUid: uid, updatedAt: date });
       }
