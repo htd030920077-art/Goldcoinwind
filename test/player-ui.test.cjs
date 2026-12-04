@@ -75,8 +75,8 @@ for(const mode of ['outside','inside','error','html-error']){
   w.fetch=async(url,options)=>{const body=JSON.parse(options.body);paymentCalls.push(body);assert.match(url,/\/api\/investments$/);assert.equal(body.action,'buy');return {ok:true,json:async()=>({id:body.id,uid:'tg-12345',status:'approved',contractId:'order-'+body.id})};};
   click('button[data-tab=products]');
   assert.equal(w.document.querySelector('[data-action=buy-horizon]'),null);
-  assert.match(w.document.querySelector('[data-plan-id="daily-15-v2"]').textContent,/90 days/);
-  assert.match(w.document.querySelector('[data-plan-id="p3"]').textContent,/every 15 days/);
+  assert.match(w.document.querySelector('[data-plan-id="daily-15-v2"]').textContent,/50 days/);
+  assert.match(w.document.querySelector('[data-plan-id="p3"]').textContent,/7% of the plan value daily/);
   click('[data-action=buy-package][data-id="daily-15-v2"]');
   const purchase=w.document.querySelector('[data-form=purchase]');purchase.elements.ack.checked=true;
   purchase.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await new Promise(r=>setTimeout(r,30));
