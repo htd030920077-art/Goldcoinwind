@@ -113,6 +113,6 @@ Mở admin trên Vercel → Telegram & đồng bộ → Kích hoạt lời chào
 
 Máy chủ cập nhật mô tả mặc định tiếng Anh, danh sách lệnh, menu mở game và webhook /api/telegram-webhook. Nếu bot đang dùng webhook khác, hệ thống báo xung đột và không ghi đè. Secret webhook được dẫn xuất HMAC từ token bot, kiểm tra bằng timingSafeEqual. Sau khi đổi token trong Vercel, kích hoạt lại. Không trả secret ra giao diện.
 
-/start, /help và /open trong chat riêng nhận lời chào có tên đã escape HTML, các nút mở game, website và cộng đồng. /start ref_GCW... giữ ref bằng link Main Mini App có startapp; backend vẫn xác minh initData như cũ. Việc gửi /start không tạo hồ sơ hoặc cộng tiền. Cập nhật cũ hơn 15 phút bị bỏ qua; không xóa hàng đợi Telegram.
+/start, /help và /open trong chat riêng nhận lời chào có tên đã escape HTML, các nút mở game trong Telegram và cộng đồng. /start ref_GCW... giữ ref bằng link Main Mini App có startapp; backend vẫn xác minh initData như cũ. Việc gửi /start không tạo hồ sơ hoặc cộng tiền. Cập nhật cũ hơn 15 phút bị bỏ qua; không xóa hàng đợi Telegram.
 
 Phản hồi gửi qua JSON webhook theo Bot API: không gọi gửi tin hàng loạt, không thử bằng chat thật khi kiểm thử. Nút Kiểm tra lời chào bot kiểm tra webhook hiện tại; để xác nhận giao tin thực tế cần gửi /start trong Telegram. Không cần đổi quy tắc Firestore.

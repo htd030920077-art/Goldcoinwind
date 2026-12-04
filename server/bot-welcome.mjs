@@ -20,7 +20,7 @@ export function welcomeReply(update, now = Date.now()) {
   return { method: 'sendMessage', chat_id: m.chat.id, parse_mode: 'HTML',
     text: `✨ <b>GOLDCOINWIND</b>\n<i>Your member hub in Telegram</i>\n\nWelcome, <b>${html(String(m.from.first_name || 'friend').slice(0,80))}</b>! 👋\n\n🎮 <b>Explore</b>\nBrowse available plans and read their payment schedules.\n\n👥 <b>Grow your team</b>\nFind your invitation link and track referral progress.\n\n🎁 <b>Collect rewards</b>\nRedeem giftcodes from your account page.\n\n💼 <b>Stay in control</b>\nView your wallet, deposits and request history.\n\n<blockquote>Tap <b>Open game</b> below to begin. Your account is created when you open the Mini App.${ref ? ' Your invitation link is preserved.' : ''}</blockquote>\n\n<i>Deposits and purchases are optional. Review each plan’s terms before paying. Never share your password or wallet recovery phrase.</i>`,
     link_preview_options: { is_disabled: true },
-    reply_markup: { inline_keyboard: [[{text:'🎮 Open game',...open}],[{text:'🌐 Website',url:'https://goldcoinwind.xyz/'},{text:'💬 Community',url:'https://t.me/goldcoinwind'}]] } };
+    reply_markup: { inline_keyboard: [[{text:'🎮 Open game',...open}],[{text:'💬 Community',url:'https://t.me/goldcoinwind'}]] } };
 }
 export async function telegramCall(token, method, payload, fetcher = fetch) {
   const response = await fetcher(`https://api.telegram.org/bot${token}/${method}`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload), signal:AbortSignal.timeout(12000) });
