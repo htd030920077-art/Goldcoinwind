@@ -189,8 +189,8 @@ service cloud.firestore {
       let before = exists(/databases/$(database)/documents/gcwReferralCounts/$(inviter))
         ? get(/databases/$(database)/documents/gcwReferralCounts/$(inviter)).data.count : 0;
       return signed() && request.auth.uid == uid
-        && request.time < timestamp.value('2026-12-04T23:00:00Z')
-        && p.createdAt < timestamp.value('2026-12-04T23:00:00Z')
+        && request.time < timestamp.value('2026-12-07T23:00:00Z')
+        && p.createdAt < timestamp.value('2026-12-07T23:00:00Z')
         && p.parent == inviter && uid != inviter && p.blocked == false
         && !exists(/databases/$(database)/documents/gcwReferrals/$(uid))
         && r.keys().hasOnly(['uid','inviter','createdAt']) && r.uid == uid && r.inviter == inviter && r.createdAt == request.time
@@ -221,11 +221,11 @@ service cloud.firestore {
       let o = request.resource.data;
       let c = get(/databases/$(database)/documents/gcwSettings/public).data;
       return o.kind == 'special' && c.config.get('specialEnabled',false) == true
-          && request.time < timestamp.value('2026-12-04T23:00:00Z')
+          && request.time < timestamp.value('2026-12-07T23:00:00Z')
           && o.packageId == 'special-dec5-2026' && o.index == -1 && o.cost == 5000000
-          && o.name == 'Special 5 USDT · 7.5 USDT on 05 Dec 2026'
+          && o.name == 'Special 5 USDT · 7.5 USDT on 08 Dec 2026'
         || o.kind == 'horizon' && c.config.get('horizonEnabled',true) == true && o.packageId == 'horizon-150' && o.index == -1 && o.name == '48-hour Horizon · 150% total' && o.cost >= 3000000 && o.cost <= 3000000000
-        || o.kind == 'regular' && request.time >= timestamp.value('2026-12-04T23:00:00Z') && o.index is int && o.index >= 0 && o.index < c.packages.size()
+        || o.kind == 'regular' && request.time >= timestamp.value('2026-12-07T23:00:00Z') && o.index is int && o.index >= 0 && o.index < c.packages.size()
           && c.packages[o.index].id == o.packageId && c.packages[o.index].name == o.name && c.packages[o.index].cost == o.cost
           && c.packages[o.index].enabled == true && o.cost > 20000000;
     }
@@ -253,8 +253,9 @@ service cloud.firestore {
       let p = get(/databases/$(database)/documents/gcwPlayers/$(uid)).data;
       let next = getAfter(/databases/$(database)/documents/gcwPlayers/$(uid)).data;
       let l = getAfter(/databases/$(database)/documents/gcwPlayers/$(uid)/ledger/$(next.lastAuditId)).data;
+      let maturity = c.kind == 'special' && c.maturityAt == 1796425200000 ? 1796684400000 : c.get('maturityAt',0);
       let elapsed = c.kind == 'special'
-        ? (request.time.toMillis() >= c.maturityAt ? 1 : 0)
+        ? (request.time.toMillis() >= maturity ? 1 : 0)
         : int((request.time.toMillis() - c.startAt.toMillis()) / c.periodMs);
       let periods = elapsed < c.periods ? elapsed : c.periods;
       let amount = (periods - c.paidPeriods) * c.periodAmount;
@@ -378,7 +379,7 @@ service cloud.firestore {
       match /gifts/{id} {
         allow read: if admin() || signed() && request.auth.uid == uid;
         allow create: if signed() && request.auth.uid == uid && id == 'launch-20261206'
-          && request.time >= timestamp.value('2026-12-04T23:00:00Z')
+          && request.time >= timestamp.value('2026-12-07T23:00:00Z')
           && get(/databases/$(database)/documents/gcwReferralCounts/$(uid)).data.count >= 25
           && get(/databases/$(database)/documents/gcwPlayers/$(uid)).data.blocked == false
           && request.resource.data.keys().hasOnly(['uid','packageId','name','description','days','status','mode','value','reason','actor','createdAt'])
