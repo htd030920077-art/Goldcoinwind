@@ -52,6 +52,13 @@ for(const mode of ['outside','inside','error','html-error']){
   click('button[data-tab=friends]');assert.equal(w.document.querySelector('textarea[readonly]').value,'https://t.me/GoldCoinWin_bot?startapp=ref_GCWtg-12345');
   click('button[data-action=share]');await new Promise(r=>setTimeout(r,10));assert.match(w.__links[0],/^https:\/\/t.me\/share\/url/);
   w.__back();assert.equal(w.document.querySelector('button[data-tab=home]').className,'active');
+  assert.equal(w.document.querySelectorAll('[data-promo-open]').length,4);
+  click('[data-promo-step="1"]');assert.equal(w.document.querySelector('.gw-promo-count').textContent,'2 / 4');
+  click('[data-promo-open=friends]');assert.ok(w.document.querySelector('[data-promo-anchor=friends]'));
+  click('button[data-tab=home]');click('[data-promo-dot="2"]');click('[data-promo-open=giftcode]');assert.equal(w.document.activeElement.name,'code');
+  click('button[data-tab=home]');click('[data-promo-dot="0"]');click('[data-promo-open=horizon]');assert.equal(w.document.activeElement.dataset.promoAnchor,'horizon');
+  click('button[data-tab=home]');const highest=w.GWSparkLaunch.catalogue(w.GWCloud.state.packages).filter(p=>p.enabled).sort((a,b)=>b.cost-a.cost)[0];
+  click('[data-promo-dot="3"]');assert.match(w.document.querySelector('[data-promo-open=highest]').textContent,new RegExp(w.GWI18n.money(highest.cost).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')));click('[data-promo-open=highest]');assert.equal(w.document.activeElement.dataset.planId,highest.id);
   w.GWCloud.state.config.autoBep20Enabled=true;w.GWSpark.backendToken=async()=> 'test-id-token';
   const payment={id:'BEP-11111111-1111-1111-1111-111111111111',uid:'tg-12345',amountDue:5000123,requestedAmount:5000000,address:'0x'+'1'.repeat(40),status:'pending',expiresAtMs:Date.now()+1800000,paymentUri:'ethereum:test'};
   const paymentCalls=[];w.fetch=async(url,options)=>{const body=JSON.parse(options.body);paymentCalls.push(body);assert.equal(options.headers.Authorization,'Bearer test-id-token');return {ok:true,json:async()=>({...payment,status:body.action==='check'?'confirmed':'pending'})};};
