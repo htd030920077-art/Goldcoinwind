@@ -14,7 +14,7 @@ for (const file of ['index.html','adminandanh.html']) {
   assert.equal(f.OPEN_AT,at);assert.equal(launch.LAUNCH,at);
   assert.throws(()=>f.assertSale('regular-50',at-1),/saleNotOpen/);assert.doesNotThrow(()=>f.assertSale('regular-50',at));
   assert.doesNotThrow(()=>f.assertSale(f.SPECIAL,old));assert.doesNotThrow(()=>f.assertSale(f.SPECIAL,at-1));assert.throws(()=>f.assertSale(f.SPECIAL,at),/specialClosed/);
-  assert.doesNotThrow(()=>f.assertSale('horizon-150',at-1));
+  assert.throws(()=>f.assertSale('horizon-150',at-1),/no longer sold/);
  });
  test(file+': existing Dec 5 special contract pays only at Dec 10, without duplicate payments',()=>{
   const contract={kind:'special',status:'active',maturityAt:old,periods:1,paidPeriods:0};

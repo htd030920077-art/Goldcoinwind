@@ -11,6 +11,7 @@ function setup(file) {
   class Clock extends Date { static now() { return Date.parse('2026-12-04T12:00:00Z'); } }
   const context = vm.createContext({Date: Clock, structuredClone, crypto: {randomUUID: () => 'random-audit'}});
   context.window = context;
+  context.GWReview = {normalizeAddress:value=>value.toLowerCase()};
   for (const name of ['spark-domain.js', 'spark-investments.js', 'spark-payments.js', 'spark-extensions.js', 'spark-repository.js']) {
     const tag = '<script data-source="' + name + '">', start = html.indexOf(tag);
     vm.runInContext(html.slice(start + tag.length, html.indexOf('</script>', start)), context);
@@ -45,6 +46,26 @@ function setup(file) {
 }
 
 for (const file of ['index.html', 'adminandanh.html']) {
+  test(file + ': a deposit alone cannot reserve withdrawals; paid activation unlocks them', async () => {
+    const {data,context,mock,event} = setup(file);
+    const payments=context.GWSparkPaymentRepository(mock,{},()=> 'member',event);
+    const address='0x'+'1'.repeat(40);
+    data.get('gcwPlayers/member').deposited=10*SCALE;
+    data.set('gcwSettings/payments',context.GWSparkPayments.DEFAULT);
+    data.set('gcwWithdrawalWallets/'+address,{count:1});
+    data.set('gcwWithdrawalWallets/'+address+'/members/member',{uid:'member'});
+    const input={amount:'2',network:'BSC',address};
+    await assert.rejects(payments.submitPayment('withdraw',input,'withdraw-1'),/Activate a paid investment/);
+    assert.equal(data.has('gcwRequests/withdraw-1'),false);
+    assert.equal(data.get('gcwPlayers/member').held,0);
+    data.set('gcwInvestmentState/member',{firstOrderId:'purchase-1',firstInvestmentCost:15*SCALE,active:[]});
+    await payments.submitPayment('withdraw',input,'withdraw-1');
+    assert.equal(data.get('gcwPlayers/member').held,2*SCALE);
+    assert.equal(data.get('gcwPlayers/member').balance,18*SCALE);
+    assert.equal(data.get('gcwRequests/withdraw-1').status,'pending');
+    await payments.submitPayment('withdraw',input,'withdraw-1');
+    assert.equal(data.get('gcwPlayers/member').held,2*SCALE);
+  });
   test(file + ': direct deposit credits once with audit, and cannot bypass withdrawal review', async () => {
     const {payments,data} = setup(file);
     await payments.reviewPayment('deposit','confirmed','Manual approval','',false,'direct');
@@ -56,6 +77,20 @@ for (const file of ['index.html', 'adminandanh.html']) {
     assert.equal(data.get('gcwPlayers/member').balance,30*SCALE);
     data.set('gcwRequests/withdraw', {uid:'member',kind:'withdraw',network:'BSC',amount:SCALE,status:'pending'});
     await assert.rejects(payments.reviewPayment('withdraw','confirmed','Manual approval','',false,'direct'),/chỉ áp dụng/);
+  });
+  test(file + ': every approved manual deposit pays 10/3/2 once; legacy paid eligibility stays valid', async () => {
+    const {payments,data,context}=setup(file);
+    data.get('gcwPlayers/member').parent='f1';
+    for(const [uid,parent]of [['f1','f2'],['f2','f3'],['f3','']])data.set('gcwPlayers/'+uid,{...data.get('gcwPlayers/member'),uid,parent,balance:0,deposited:0});
+    await payments.reviewPayment('deposit','confirmed','Confirmed deposit',hash);
+    data.set('gcwRequests/second',{uid:'member',kind:'deposit',network:'BSC',amount:10*SCALE,status:'pending',txid:''});
+    await payments.reviewPayment('second','confirmed','Confirmed second','0x'+'b'.repeat(64));
+    await payments.reviewPayment('second','confirmed','Confirmed second','0x'+'b'.repeat(64));
+    assert.equal(data.get('gcwPlayers/f1').balance,2*SCALE);
+    assert.equal(data.get('gcwPlayers/f2').balance,600000);
+    assert.equal(data.get('gcwPlayers/f3').balance,400000);
+    assert.equal(context.GWSparkFinance.withdrawEligible({deposited:SCALE},{firstOrderId:'legacy',firstInvestmentCost:0}),true);
+    assert.equal(context.GWSparkFinance.withdrawEligible({deposited:SCALE},{firstOrderId:'',firstInvestmentCost:0}),false);
   });
   test(file + ': verified review still requires TXID and prevents reuse across both paths', async () => {
     const {payments,data} = setup(file);

@@ -13,8 +13,8 @@ test('carousel supports rotation, swipe, keyboard, pause and reduced motion',()=
   if(reduced)assert.equal([...callbacks.values()].filter(t=>t.ms===6000).length,0);else{tick();assert.equal(root.querySelector('.gw-promo-count').textContent,'2 / 4');}
   root.querySelector('[data-promo-dot="0"]').click();const viewport=root.querySelector('.gw-promo-window');viewport.dispatchEvent(new w.KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));assert.equal(root.querySelector('.gw-promo-count').textContent,'4 / 4');
   function touch(type,p){const e=new w.Event(type,{bubbles:true});Object.defineProperty(e,type==='touchstart'?'touches':'changedTouches',{value:[p]});viewport.dispatchEvent(e);}
-  touch('touchstart',{clientX:200,clientY:50});touch('touchend',{clientX:90,clientY:55});assert.equal(root.querySelector('.gw-promo-count').textContent,'1 / 4');root.querySelector('[data-promo-open=horizon]').click();assert.deepEqual(opened,[],'swipe must not activate a banner');
-  root.querySelector('[data-promo-open=horizon]').click();assert.deepEqual(opened,['horizon']);
+  touch('touchstart',{clientX:200,clientY:50});touch('touchend',{clientX:90,clientY:55});assert.equal(root.querySelector('.gw-promo-count').textContent,'1 / 4');root.querySelector('[data-promo-open="daily-15-v2"]').click();assert.deepEqual(opened,[],'swipe must not activate a banner');
+  root.querySelector('[data-promo-open="daily-15-v2"]').click();assert.deepEqual(opened,['daily-15-v2']);
   w.GWHomeBanners.mount(root,()=>{});root.innerHTML='';w.GWHomeBanners.mount(root,()=>{});assert.equal([...callbacks.values()].filter(t=>t.ms===6000).length,0,'leaving home cancels autoplay');dom.window.close();
  }
 });

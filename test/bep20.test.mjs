@@ -49,17 +49,17 @@ test('invoice reserves a unique exact amount, attaches only to authenticated mem
  assert.equal(other.amountDue,5000124);assert.equal(f.rows.get('gcwPlayers/other').balance,0);
  await assert.rejects(createOrder({...f,uid:'other',id,value:'6',now,random:()=>125}));
 });
-test('confirmed transfer credits the full received amount once, records receipt, and pays first-deposit commissions once',async()=>{
+test('confirmed transfer credits the full received amount once, records receipt, and pays commissions once for every deposit',async()=>{
  const f=fixture();f.rows.set('gcwBep20Orders/'+id,f.order);const proof=await verifyTransfer({...f,txHash});
  const [a,b]=await Promise.all([creditOrder({...f,uid:'member',id,proof}),creditOrder({...f,uid:'member',id,proof})]);
  assert.equal(a.status,'confirmed');assert.equal(b.status,'confirmed');assert.equal(f.rows.get('gcwPlayers/member').balance,5000123);
  assert.equal(f.rows.get('gcwPlayers/member').deposited,5000123);assert.equal(f.rows.get('gcwPlayers/member').revision,1);
- assert.equal(f.rows.get('gcwPlayers/f1').balance,750018);assert.equal(f.rows.get('gcwPlayers/f2').balance,150003);assert.equal(f.rows.get('gcwPlayers/f3').balance,100002);
+ assert.equal(f.rows.get('gcwPlayers/f1').balance,500012);assert.equal(f.rows.get('gcwPlayers/f2').balance,150003);assert.equal(f.rows.get('gcwPlayers/f3').balance,100002);
  assert.equal(f.rows.get('gcwTeamStats/f1').fundedCount,1);assert.equal(f.rows.get('gcwRequests/'+id).status,'confirmed');
  f.rows.set('gcwBep20Orders/'+otherID,{...f.order,id:otherID});
  await assert.rejects(creditOrder({...f,uid:'member',id:otherID,proof}),/đã được ghi nhận/);
  const secondHash='0x'+'d'.repeat(64);await creditOrder({...f,uid:'member',id:otherID,proof:{...proof,txHash:secondHash}});
- assert.equal(f.rows.get('gcwPlayers/member').balance,10000246);assert.equal(f.rows.get('gcwPlayers/f1').balance,750018);
+ assert.equal(f.rows.get('gcwPlayers/member').balance,10000246);assert.equal(f.rows.get('gcwPlayers/f1').balance,1000024);
  assert.equal(f.rows.get('gcwTeamStats/f1').fundedCount,1);
 });
 test('scan identifies a transfer but other users, blocked accounts and insufficient confirmation cannot credit it',async()=>{

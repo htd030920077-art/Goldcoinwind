@@ -16,6 +16,10 @@
     "api/telegram-bot-setup.mjs": {
       "includeFiles": "server/**",
       "maxDuration": 60
+    },
+    "api/investments.mjs": {
+      "includeFiles": "server/**",
+      "maxDuration": 30
     }
   }
 }
