@@ -175,14 +175,17 @@ service cloud.firestore {
             && request.resource.data.day == int((request.time.toMillis() + 3600000) / 86400000));
       allow update: if admin() && resource.data.status == 'pending'
         && request.resource.data.status in ['confirmed','rejected']
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','note','paidTxid','riskReviewed','actor','updatedAt'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','note','paidTxid','riskReviewed','reviewMode','actor','updatedAt'])
         && request.resource.data.actor == request.auth.uid && request.resource.data.updatedAt == request.time
+        && request.resource.data.get('reviewMode','verified') in ['verified','direct']
+        && (request.resource.data.get('reviewMode','verified') != 'direct' || resource.data.kind == 'deposit' && request.resource.data.status == 'confirmed')
         && (resource.data.kind != 'withdraw' || request.resource.data.status != 'confirmed'
           || !exists(/databases/$(database)/documents/gcwWithdrawalWallets/$(resource.data.address.lower()))
           || get(/databases/$(database)/documents/gcwWithdrawalWallets/$(resource.data.address.lower())).data.count < 3
           || request.resource.data.riskReviewed == true)
         && (resource.data.kind != 'deposit' || request.resource.data.status != 'confirmed'
-          || validHash(resource.data.network, request.resource.data.paidTxid))
+          || validHash(resource.data.network, request.resource.data.paidTxid)
+          || request.resource.data.get('reviewMode','verified') == 'direct' && request.resource.data.paidTxid == '')
         && request.resource.data.note is string && request.resource.data.note.size() >= 3 && request.resource.data.note.size() <= 500;
       allow delete: if false;
     }
@@ -226,8 +229,8 @@ service cloud.firestore {
       let c = get(/databases/$(database)/documents/gcwSettings/public).data;
       return o.kind == 'special' && c.config.get('specialEnabled',false) == true
           && request.time < timestamp.value('2026-12-07T23:00:00Z')
-          && o.packageId == 'special-dec5-2026' && o.index == -1 && o.cost == 5000000
-          && o.name == 'Special 5 USDT · 7.5 USDT on 08 Dec 2026'
+          && o.packageId == 'special-dec5-2026' && o.index == -1 && o.cost == 10000000
+          && o.name == 'Special 10 USDT · 15 USDT on 08 Dec 2026'
         || o.kind == 'horizon' && c.config.get('horizonEnabled',true) == true && o.packageId == 'horizon-150' && o.index == -1 && o.name == '48-hour Horizon · 150% total' && o.cost >= 3000000 && o.cost <= 3000000000
         || o.kind == 'regular' && request.time >= timestamp.value('2026-12-07T23:00:00Z') && o.index is int && o.index >= 0 && o.index < c.packages.size()
           && c.packages[o.index].id == o.packageId && c.packages[o.index].name == o.name && c.packages[o.index].cost == o.cost
