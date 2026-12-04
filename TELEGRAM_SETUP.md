@@ -45,7 +45,7 @@ Repo đã có endpoint Node cho Vercel tại `api/telegram-auth.mjs`.
    kiểm tra UID, đội nhóm và số dư ở admin. Mở lại link bằng người cũ: số lượt không tăng.
 7. Sau khi thử thành công mới hợp nhất PR và cập nhật URL đang dùng.
 
-Không cần webhook hay tiến trình bot riêng cho cách mở bằng Menu Button/Main Mini App này.
+Menu Button/Main Mini App không cần webhook để mở game. Lời chào /start dùng webhook riêng bên dưới.
 Không đưa service account hoặc token vào file HTML/JS công khai. Với tải lớn, đặt
 rate limit/WAF ở nhà cung cấp trước endpoint. CORS không thay thế xác thực chữ ký.
 
@@ -106,3 +106,13 @@ npx firebase-tools emulators:exec --only firestore --project demo-goldcoinwind-b
 ## Lịch ra mắt ngày 08/12/2026
 
 Mốc thống nhất là 00:00 ngày 08/12/2026 UTC+1 (`2026-12-07T23:00:00Z`). Mở bán gói thường và hoàn trả gói đặc biệt 5 USDT được dời đến mốc này. Chương trình mời 25 người vẫn nhận lượt đăng ký trước mốc mới; nhận gói ra mắt từ mốc mới. ID gói/quà giữ nguyên để bảo toàn đơn cũ và chống nhận trùng. Gói đặc biệt cũ có maturityAt ngày 05/12 được tính hiệu lực thành 08/12 trong cả giao diện và quy tắc nhận tiền; không sửa số tiền đã trả. Gói 150% sau 48 giờ và lịch hằng ngày giữ nguyên. Cần xuất bản quy tắc Firestore mới.
+
+## Lời chào /start
+
+Mở admin trên Vercel → Telegram & đồng bộ → Kích hoạt lời chào bot. Nút dùng Firebase ID token và kiểm tra gcwAdmins phía máy chủ. Dùng TELEGRAM_BOT_TOKEN đã cấu hình, không cần đưa token ra trình duyệt hoặc nhập secret mới.
+
+Máy chủ cập nhật mô tả mặc định tiếng Anh, danh sách lệnh, menu mở game và webhook /api/telegram-webhook. Nếu bot đang dùng webhook khác, hệ thống báo xung đột và không ghi đè. Secret webhook được dẫn xuất HMAC từ token bot, kiểm tra bằng timingSafeEqual. Sau khi đổi token trong Vercel, kích hoạt lại. Không trả secret ra giao diện.
+
+/start, /help và /open trong chat riêng nhận lời chào có tên đã escape HTML, các nút mở game, website và cộng đồng. /start ref_GCW... giữ ref bằng link Main Mini App có startapp; backend vẫn xác minh initData như cũ. Việc gửi /start không tạo hồ sơ hoặc cộng tiền. Cập nhật cũ hơn 15 phút bị bỏ qua; không xóa hàng đợi Telegram.
+
+Phản hồi gửi qua JSON webhook theo Bot API: không gọi gửi tin hàng loạt, không thử bằng chat thật khi kiểm thử. Nút Kiểm tra lời chào bot kiểm tra webhook hiện tại; để xác nhận giao tin thực tế cần gửi /start trong Telegram. Không cần đổi quy tắc Firestore.

@@ -8,6 +8,14 @@
     "api/bep20-deposit.mjs": {
       "includeFiles": "server/**",
       "maxDuration": 30
+    },
+    "api/telegram-webhook.mjs": {
+      "includeFiles": "server/**",
+      "maxDuration": 30
+    },
+    "api/telegram-bot-setup.mjs": {
+      "includeFiles": "server/**",
+      "maxDuration": 60
     }
   }
 }
