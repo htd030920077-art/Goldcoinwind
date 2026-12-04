@@ -20,11 +20,11 @@ function fixture(){
  });queue=task.catch(()=>{});return task;}};
  return {rows,db,stamp:()=>now,now,uid:'member',id};
 }
-test('daily plan pays 0.45 every full day for 90 days; fixed plan pays 17% every full 15 days for 120 days',()=>{
+test('daily plan pays 6% and catalogue plans pay 7% every full day for 50 days',()=>{
  const settings={packages:[{id:'p',name:'Plan',cost:50*SCALE,enabled:true}]};
  const daily=policy.quote(policy.DAILY,settings,now),term=policy.quote('p',settings,now);
- assert.equal(daily.periodMs,86400000);assert.equal(daily.periodAmount,450000);assert.equal(daily.periods,90);assert.equal(daily.periodAmount*daily.periods,40500000);
- assert.equal(term.periodMs,15*86400000);assert.equal(term.periodAmount,8500000);assert.equal(term.periods,8);assert.equal(term.periodAmount*term.periods,68000000);
+ assert.equal(daily.periodMs,86400000);assert.equal(daily.periodAmount,900000);assert.equal(daily.periods,50);assert.equal(daily.periodAmount*daily.periods,45000000);
+ assert.equal(term.periodMs,86400000);assert.equal(term.periodAmount,3500000);assert.equal(term.periods,50);assert.equal(term.periodAmount*term.periods,175000000);
  assert.throws(()=>policy.quote('horizon-150',settings,now),/no longer sold/);
  assert.throws(()=>policy.quote(policy.DAILY,settings,policy.OPEN_AT-1),/Sales open/);
 });
@@ -32,19 +32,30 @@ test('wallet purchase activates immediately, records schedule and eligibility at
  const f=fixture();const [a,b]=await Promise.all([buyPlan({...f,packageId:policy.DAILY,expectedCost:15*SCALE}),buyPlan({...f,packageId:policy.DAILY,expectedCost:15*SCALE})]);
  assert.equal(a.status,'approved');assert.equal(b.replayed,true);
  assert.equal(f.rows.get('gcwPlayers/member').balance,85*SCALE);
- const c=f.rows.get('gcwContracts/order-'+id);assert.equal(c.startAt,now);assert.equal(c.periodAmount,450000);assert.equal(c.periods,90);assert.equal(c.paidTotal,0);
+ const c=f.rows.get('gcwContracts/order-'+id);assert.equal(c.startAt,now);assert.equal(c.periodAmount,900000);assert.equal(c.periods,50);assert.equal(c.paidTotal,0);
  assert.equal(f.rows.get('gcwInvestmentState/member').firstInvestmentCost,15*SCALE);
  assert.equal([...f.rows.keys()].filter(k=>k.includes('/commissions/')||k.startsWith('gcwEarnings/')).length,0);
  assert.equal(f.rows.get('gcwOrders/'+id).status,'approved');
 });
-test('50-USDT purchase stores eight 15-day payments; catalogue edits do not change active contracts',async()=>{
+test('50-USDT purchase stores fifty daily payments; catalogue edits do not change active contracts',async()=>{
  const f=fixture();await buyPlan({...f,packageId:'p3',expectedCost:50*SCALE});
  const before=structuredClone(f.rows.get('gcwContracts/order-'+id));
- assert.equal(before.periodMs,15*86400000);assert.equal(before.totalPayout,68*SCALE);
+ assert.equal(before.periodMs,86400000);assert.equal(before.totalPayout,175*SCALE);
  f.rows.get('gcwSettings/public').packages[0].daily=999;
  assert.deepEqual(f.rows.get('gcwContracts/order-'+id),before);
 });
-test('new contracts pay only on full 24-hour or 15-day boundaries, stop at the term and never pay twice',async()=>{
+test('already activated v2 contracts retain their old schedules and descriptions after the rate increase',async()=>{
+ const f=fixture(),old={uid:'member',packageId:policy.DAILY,name:'USDT 15 · 3% daily · 90 days',policy:'plans-v2',kind:'regular',status:'active',startAt:now,periodMs:86400000,periodAmount:450000,periods:90,totalPayout:40500000,paidPeriods:2,paidTotal:900000};
+ f.rows.set('gcwContracts/existing-v2',structuredClone(old));
+ f.rows.set('gcwInvestmentState/member',{uid:'member',active:['existing-v2'],firstOrderId:'old-buy',firstInvestmentCost:15*SCALE});
+ await buyPlan({...f,packageId:'p3',expectedCost:50*SCALE});
+ assert.deepEqual(f.rows.get('gcwContracts/existing-v2'),old);
+ assert.match(policy.terms(old),/3% daily for 90 days/);
+ assert.match(policy.terms({...old,packageId:'p3',periodMs:15*86400000,periodAmount:8500000,periods:8,totalPayout:68000000}),/17%.*every 15 days.*120 days/);
+ assert.match(policy.terms({...old,policy:'plans-v3'}),/6% daily for 50 days/);
+ assert.equal(f.rows.get('gcwContracts/order-'+id).policy,'plans-v3');
+});
+test('new contracts pay only on full 24-hour boundaries, stop at the term and never pay twice',async()=>{
  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
  const tag='<script data-source="spark-investments.js">',start=html.indexOf(tag),source=html.slice(start+tag.length,html.indexOf('</script>',start));
  for(const packageId of [policy.DAILY,'p3']){
