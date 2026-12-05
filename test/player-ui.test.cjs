@@ -18,12 +18,12 @@ export async function runTransaction(db,fn){return fn({get:getDoc,set(){},update
 `;
 
 test('player UI with mocked Telegram and Firebase services',async()=>{
-for(const mode of ['outside','inside','error','html-error']){
+for(const mode of ['outside','inside','error','html-error','membership']){
  const dom=new JSDOM(fs.readFileSync(root+'/index.html','utf8'),{url:'https://gcw.test/',runScripts:'outside-only',pretendToBeVisual:true});
  const w=dom.window;const errors=[];w.addEventListener('error',e=>errors.push(e.error?.message||e.message));
  w.structuredClone=structuredClone;w.AbortController=AbortController;
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true};w.HTMLDialogElement.prototype.close=function(){this.open=false};
- w.fetch=async()=>({status:mode==='html-error'?500:mode==='error'?401:200,ok:!['error','html-error'].includes(mode),json:async()=>{if(mode==='html-error')throw Error('HTML error page');return mode==='error'?{error:'Phiên Telegram đã hết hạn.'}:{token:'test',uid:'tg-12345',telegramId:'12345',name:'Đức',username:'duc'};}});
+ w.fetch=async()=>({status:mode==='html-error'?500:mode==='membership'?403:mode==='error'?401:200,ok:!['error','html-error','membership'].includes(mode),json:async()=>{if(mode==='html-error')throw Error('HTML error page');return mode==='membership'?{error:'Bạn đã rời nhóm. Hãy tham gia lại.',code:'GROUP_MEMBERSHIP_REQUIRED',previouslyJoined:true}:mode==='error'?{error:'Phiên Telegram đã hết hạn.'}:{token:'test',uid:'tg-12345',telegramId:'12345',name:'Đức',username:'duc'};}});
  w.__mods={};
  for(const [key,code,names] of [['app',appModule,['getApps','initializeApp']],['auth',authModule,['inMemoryPersistence','getAuth','setPersistence','onAuthStateChanged','signInWithCustomToken','signOut']],['firestore',firestoreModule,['getFirestore','serverTimestamp','doc','collection','query','where','orderBy','limit','onSnapshot','getDoc','getDocs','runTransaction']]]){
   w.__mods[key]=w.eval('(function(){'+code.replaceAll('export ','')+';return {'+names.join(',')+'}})()');
@@ -33,9 +33,10 @@ for(const mode of ['outside','inside','error','html-error']){
   if(script.src){if(script.src.includes('telegram.org'))continue;w.eval(fs.readFileSync(root+'/'+new URL(script.src).pathname.split('/').pop(),'utf8'));}
   else {let code=script.textContent.replaceAll("import(base+'firebase-app.js')","Promise.resolve(window.__mods.app)").replaceAll("import(base+'firebase-auth.js')","Promise.resolve(window.__mods.auth)").replaceAll("import(base+'firebase-firestore.js')","Promise.resolve(window.__mods.firestore)");w.eval(code);}
  }
- for(let i=0;i<100;i++){await new Promise(r=>setTimeout(r,10));if(mode==='outside'||['ready','error'].includes(w.GWTelegram.status))break;}
+ for(let i=0;i<100;i++){await new Promise(r=>setTimeout(r,10));if(mode==='outside'||['ready','error','membership-required'].includes(w.GWTelegram.status))break;}
  const click=selector=>{const el=w.document.querySelector(selector);assert.ok(el,selector);el.click()};
  if(mode==='outside'){assert.ok(w.document.querySelector('[data-telegram-open]'));assert.equal(w.document.querySelector('input[type=email]'),null);}
+ else if(mode==='membership'){assert.equal(w.GWTelegram.status,'membership-required');assert.equal(w.GWCloud.uid,'');assert.ok(w.document.querySelector('#gw-group').open);assert.ok(w.document.querySelector('[data-action=join-required-group]'));assert.equal(w.document.querySelector('[data-action=close-group]'),null);assert.equal(w.document.querySelector('.nav button'),null);assert.match(w.document.querySelector('#gw-group').textContent,/đã rời nhóm/);}
  else if(['error','html-error'].includes(mode)){assert.match(w.document.querySelector('main').textContent,mode==='error'?/Phiên Telegram đã hết hạn/:/HTTP 500/);}
  else{
   assert.equal(w.GWTelegram.status,'ready',w.GWSpark.error);assert.equal(w.GWCloud.uid,'tg-12345');
@@ -78,6 +79,8 @@ for(const mode of ['outside','inside','error','html-error']){
   click('button[data-tab=products]');
   assert.equal(w.document.querySelector('[data-action=buy-horizon]'),null);
   assert.match(w.document.querySelector('[data-plan-id="daily-15-v2"]').textContent,/50 days/);
+  for(const pid of ['daily-15-v2','daily-7-v1'])assert.match(w.document.querySelector(`[data-plan-id="${pid}"] img`).src,/^data:image\/svg\+xml,/);
+  assert.match(w.document.querySelector('[data-plan-id="daily-7-v1"]').textContent,/0.42 USDT/);
   assert.match(w.document.querySelector('[data-plan-id="p3"]').textContent,/7% of the plan value daily/);
   click('[data-action=buy-package][data-id="daily-15-v2"]');
   const purchase=w.document.querySelector('[data-form=purchase]');purchase.elements.ack.checked=true;
@@ -89,12 +92,13 @@ for(const mode of ['outside','inside','error','html-error']){
 
 
  }
- if(mode!=='inside'){
+ if(mode==='outside'){
   click('button[data-tab=products]');assert.ok(w.document.querySelectorAll('main .package-logo').length>0,'public investment packages remain visible before login');
   assert.equal(w.document.querySelector('main .telegram-gate'),null,'auth gate does not replace the packages page');
   click('button[data-tab=wallet]');assert.equal(w.document.querySelector('input[name=amount]'),null,'anonymous visitors cannot submit financial requests');
   click('button[data-tab=me]');assert.ok(w.document.querySelector('main .telegram-gate'));
  }
+ if(['error','html-error','membership'].includes(mode))assert.equal(w.document.querySelector('.nav button'),null);
  assert.deepEqual(errors,[]);console.log('PASS DOM smoke:',mode);w.close();
 }
 });

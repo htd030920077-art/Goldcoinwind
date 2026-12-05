@@ -2,7 +2,7 @@
   'use strict';
   const config = window.GW_TELEGRAM_CONFIG;
   const app = window.Telegram?.WebApp;
-  let pending;
+  let pending, checking;
   const bridge = window.GWTelegram = {
     app, status: 'idle', error: '', account: null,
     inside: !!app?.initData,
@@ -17,6 +17,26 @@
     share(code) {
       bridge.open('https://t.me/share/url?url=' + encodeURIComponent(bridge.link(code))
         + '&text=' + encodeURIComponent('Tham gia GoldCoinWind cùng tôi trên Telegram!'));
+    },
+    membershipError(data) {
+      if(data?.code !== 'GROUP_MEMBERSHIP_REQUIRED') return;
+      bridge.status='membership-required';bridge.error=data.error;bridge.previouslyJoined=data.previouslyJoined===true;changed();
+    },
+    recheck() {
+      if(checking)return checking;
+      if(!bridge.account)return window.GWSpark.telegramLogin();
+      checking=(async()=>{
+        bridge.status='checking-membership';bridge.error='';changed();
+        try{
+          const endpoint=new URL(config.authEndpoint||'/api/telegram-auth',location.origin);endpoint.pathname='/api/telegram-membership';endpoint.search='';endpoint.hash='';
+          const token=await window.GWSpark.backendToken();
+          const response=await fetch(endpoint.href,{method:'POST',credentials:'omit',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({action:'check'}),signal:AbortSignal.timeout(20000)});
+          const data=await response.json();if(!response.ok){bridge.membershipError(data);throw Error(data.error||'Không thể kiểm tra thành viên nhóm.');}
+          if(data.joined!==true)throw Error('Chưa xác nhận tham gia nhóm.');
+          bridge.status='ready';bridge.previouslyJoined=false;changed();
+        }catch(error){if(bridge.status!=='membership-required')bridge.status='error';bridge.error=error.name==='AbortError'?'Kiểm tra quá lâu. Hãy thử lại.':error.message;changed();throw error;}
+        finally{checking=null;}
+      })();return checking;
     },
     authenticate(signIn) {
       if (pending) return pending;
@@ -38,14 +58,14 @@
             if (response.status >= 500) throw Error('Máy chủ đăng nhập gặp lỗi HTTP ' + response.status + '. Bạn vẫn có thể xem danh sách gói. Vui lòng thử đăng nhập lại sau.');
             throw Error('Không đọc được phản hồi đăng nhập (HTTP ' + response.status + ').');
           }
-          if (!response.ok) throw Error(data.error || 'Không thể đăng nhập Telegram.');
+          if (!response.ok) { bridge.membershipError(data); throw Error(data.error || 'Không thể đăng nhập Telegram.'); }
           if (typeof data.token !== 'string' || typeof data.telegramId !== 'string')
             throw Error('Máy chủ trả về dữ liệu không hợp lệ.');
           await signIn(data.token);
           bridge.account = { id: data.telegramId, name: data.name, username: data.username };
           bridge.status = 'ready'; changed();
         } catch (error) {
-          bridge.status = 'error';
+          if(bridge.status !== 'membership-required') bridge.status = 'error';
           bridge.error = error.name === 'AbortError' ? 'Kết nối quá lâu. Hãy thử lại.' : error.message;
           changed(); throw error;
         } finally { pending = null; }
@@ -56,6 +76,10 @@
   function changed() { window.dispatchEvent(new Event('gw-data-changed')); }
   if (bridge.inside) {
     app.ready(); app.expand();
+    const resume=()=>{if(bridge.account&&!document.hidden)bridge.recheck().catch(()=>{});};
+    app.onEvent('activated',resume);
+    window.addEventListener('pageshow',event=>{if(event.persisted)resume();});
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)resume();});
     function layout() {
       document.documentElement.style.setProperty('--gcw-tg-safe-bottom',
         Math.max(app.safeAreaInset?.bottom || 0, app.contentSafeAreaInset?.bottom || 0) + 'px');

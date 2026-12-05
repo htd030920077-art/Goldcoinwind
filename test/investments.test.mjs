@@ -22,13 +22,14 @@ function fixture(){
 }
 test('daily plan pays 6% and catalogue plans pay 7% every full day for 50 days',()=>{
  const settings={packages:[{id:'p',name:'Plan',cost:50*SCALE,enabled:true}]};
+ const small=policy.quote(policy.SMALL,settings,now);assert.equal(small.cost,7*SCALE);assert.equal(small.periodAmount,420000);assert.equal(small.periods,50);assert.equal(small.periodAmount*small.periods,21*SCALE);
  const daily=policy.quote(policy.DAILY,settings,now),term=policy.quote('p',settings,now);
  assert.equal(daily.periodMs,86400000);assert.equal(daily.periodAmount,900000);assert.equal(daily.periods,50);assert.equal(daily.periodAmount*daily.periods,45000000);
  assert.equal(term.periodMs,86400000);assert.equal(term.periodAmount,3500000);assert.equal(term.periods,50);assert.equal(term.periodAmount*term.periods,175000000);
  assert.throws(()=>policy.quote('horizon-150',settings,now),/no longer sold/);
  assert.throws(()=>policy.quote(policy.DAILY,settings,policy.OPEN_AT-1),/Sales open/);
 });
-test('wallet purchase activates immediately, records schedule and eligibility atomically, and never pays purchase commission',async()=>{
+test('wallet purchase activates immediately, records schedule and eligibility atomically, without requiring a deposit',async()=>{
  const f=fixture();const [a,b]=await Promise.all([buyPlan({...f,packageId:policy.DAILY,expectedCost:15*SCALE}),buyPlan({...f,packageId:policy.DAILY,expectedCost:15*SCALE})]);
  assert.equal(a.status,'approved');assert.equal(b.replayed,true);
  assert.equal(f.rows.get('gcwPlayers/member').balance,85*SCALE);
@@ -58,8 +59,8 @@ test('already activated v2 contracts retain their old schedules and descriptions
 test('new contracts pay only on full 24-hour boundaries, stop at the term and never pay twice',async()=>{
  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
  const tag='<script data-source="spark-investments.js">',start=html.indexOf(tag),source=html.slice(start+tag.length,html.indexOf('</script>',start));
- for(const packageId of [policy.DAILY,'p3']){
-  const f=fixture();await buyPlan({...f,packageId,expectedCost:packageId===policy.DAILY?15*SCALE:50*SCALE});
+ for(const packageId of [policy.SMALL,policy.DAILY,'p3']){
+  const f=fixture();await buyPlan({...f,packageId,expectedCost:packageId===policy.SMALL?7*SCALE:packageId===policy.DAILY?15*SCALE:50*SCALE});
   let clock=now;class Clock extends Date{static now(){return clock;}}
   const c=vm.createContext({Date:Clock,GWSparkDomain:{MAX:1000000000000000}});c.window=c;vm.runInContext(source,c);
   const clientFS={doc:(_db,...parts)=>f.db.doc(parts.join('/')),serverTimestamp:f.stamp,runTransaction:(_db,fn)=>f.db.runTransaction(tx=>fn({...tx,get:async r=>{const s=await tx.get(r);return {...s,exists:()=>s.exists};}}))};
@@ -93,4 +94,22 @@ test('purchase endpoint requires a revoked-aware authenticated account, ignores 
  // Current real time is before the special launch; the server determines all economics.
  assert.equal(result.status,200);assert.equal((await result.json()).uid,'member');
  assert.equal(f.rows.get('gcwContracts/order-'+id).periodAmount,15*SCALE);assert.equal(checks,1);
+});
+
+test('every paid purchase pays 10/3/2 once, even with no deposit, and preserves historical commissions',async()=>{
+ const f=fixture();f.rows.get('gcwPlayers/member').deposited=0;f.rows.get('gcwPlayers/member').parent='f1';
+ for(const [uid,parent]of [['f1','f2'],['f2','f3'],['f3','']])f.rows.set('gcwPlayers/'+uid,{...base,uid,parent,balance:0,deposited:0});
+ f.rows.set('gcwPlayers/f1/commissions/old-deposit',{amount:123,source:'confirmed-deposit'});
+ const [a,b]=await Promise.all([buyPlan({...f,packageId:policy.SMALL,expectedCost:7*SCALE}),buyPlan({...f,packageId:policy.SMALL,expectedCost:7*SCALE})]);
+ assert.equal(a.status,'approved');assert.equal(b.replayed,true);
+ assert.equal(f.rows.get('gcwPlayers/f1').balance,700000);assert.equal(f.rows.get('gcwPlayers/f2').balance,210000);assert.equal(f.rows.get('gcwPlayers/f3').balance,140000);
+ await buyPlan({...f,id:second,packageId:policy.DAILY,expectedCost:15*SCALE});
+ assert.equal(f.rows.get('gcwPlayers/f1').balance,2200000);assert.equal(f.rows.get('gcwEarnings/f1').direct,2200000);
+ assert.equal(f.rows.get('gcwEarnings/f2').indirect,660000);assert.equal(f.rows.get('gcwPlayers/f1/commissions/old-deposit').amount,123);
+ assert.equal(f.rows.get('gcwPurchaseCommissions/'+id).cost,7*SCALE);
+});
+test('failed purchases cannot pay commissions; suspended, missing and cyclic uplines cannot create duplicate shares',async()=>{
+ const f=fixture();f.rows.get('gcwPlayers/member').parent='f1';f.rows.set('gcwPlayers/f1',{...base,uid:'f1',parent:'member',balance:0,blocked:true});
+ await assert.rejects(buyPlan({...f,packageId:policy.SMALL,expectedCost:8*SCALE}));assert.equal(f.rows.has('gcwPurchaseCommissions/'+id),false);
+ await buyPlan({...f,packageId:policy.SMALL,expectedCost:7*SCALE});assert.equal(f.rows.get('gcwPlayers/f1').balance,0);assert.equal(f.rows.get('gcwPlayers/member').balance,93*SCALE);
 });

@@ -1,3 +1,4 @@
+import { checkMembership } from './membership.mjs';
 import { queueNotification, deliverNotification } from './notifications.mjs';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
@@ -52,10 +53,11 @@ export function newProfile(uid, user, parent, stamp) {
 }
 
 // Firebase Admin is injected so authentication and transaction logic can be tested offline.
-export async function telegramLogin({ db, auth, stamp, botToken, initData, now = Date.now() }) {
+export async function telegramLogin({ db, auth, stamp, botToken, initData, now = Date.now(), membershipCheck = checkMembership }) {
   const { user, startParam } = validateInitData(initData, botToken, Math.floor(now / 1000));
   const uid = 'tg-' + user.id;
   const code = referralCode(startParam);
+  await membershipCheck({db,stamp},String(user.id));
   const profileRef = db.doc('gcwPlayers/' + uid);
   // Check disabled Auth users as well as blocked player profiles.
   try {

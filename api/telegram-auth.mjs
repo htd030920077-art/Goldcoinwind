@@ -1,3 +1,4 @@
+import { membershipResponse } from '../server/membership.mjs';
 import { PublicError, telegramLogin, validateInitData } from '../server/telegram.mjs';
 
 const VERSION = 'telegram-auth-3';
@@ -63,6 +64,7 @@ export default {
       const result = await telegramLogin({ ...backend, botToken: process.env.TELEGRAM_BOT_TOKEN, initData: body.initData });
       return json(result);
     } catch (error) {
+      if (error.code?.startsWith('GROUP_')) return json(membershipResponse(error),error.status);
       if (error instanceof PublicError) return json({ error: error.message }, error.status);
       // Never log request bodies, initData, environment values or private keys.
       console.error('Telegram auth failed:', error.code || error.name);

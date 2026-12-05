@@ -7,7 +7,7 @@ const {initializeApp,deleteApp}=require('firebase-admin/app');
 const {getFirestore,FieldValue}=require('firebase-admin/firestore');
 if(!process.env.FIRESTORE_EMULATOR_HOST)throw Error('Run only against the Firestore emulator.');
 
-test('real Firestore transactions credit one deposit and per-deposit commissions exactly once under concurrent retries',async()=>{
+test('real Firestore transactions credit one deposit exactly once without deposit commissions under concurrent retries',async()=>{
  const app=initializeApp({projectId:'demo-goldcoinwind-bep20'},'bep20-emulator-test'),db=getFirestore(app);
  try{
   const now=Date.now(),uid='emulator-member',id='BEP-11111111-1111-1111-1111-111111111111';
@@ -24,7 +24,7 @@ test('real Firestore transactions credit one deposit and per-deposit commissions
   await Promise.all(Array.from({length:4},()=>creditOrder({...args,proof})));
   const member=(await db.doc('gcwPlayers/'+uid).get()).data(),parent=(await db.doc('gcwPlayers/parent').get()).data();
   assert.equal(member.balance,5000123);assert.equal(member.deposited,5000123);assert.equal(member.revision,1);
-  assert.equal(parent.balance,500012);assert.equal(parent.revision,1);
+  assert.equal(parent.balance,0);assert.equal(parent.revision,0);
   assert.equal((await db.collection('gcwTransfers').get()).size,1);
   assert.equal((await db.doc('gcwTeamStats/parent').get()).data().fundedCount,1);
   assert.equal((await db.doc('gcwBep20Orders/'+id).get()).data().status,'confirmed');

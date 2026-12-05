@@ -17,6 +17,15 @@ export async function buyPlan({db,stamp,uid,id,packageId,expectedCost,now=Date.n
   if(plan.cost!==expectedCost)throw new PublicError(409,'Price changed. Review the plan again.');
   if(p.balance<plan.cost)throw new PublicError(409,'Insufficient wallet balance. Deposit first.');
   if(!Array.isArray(s.active)||s.active.length>=3)throw new PublicError(409,'Complete a package first; maximum 3 open contracts.');
+  const uplines=[],seen=new Set([uid]);let parent=p.parent;
+  for(let level=1;level<=3&&parent&&!seen.has(parent);level++){
+   seen.add(parent);const [up,earn]=await Promise.all([tx.get(db.doc('gcwPlayers/'+parent)),tx.get(db.doc('gcwEarnings/'+parent))]);
+   if(!up.exists)break;const u=up.data(),rate=[10,3,2][level-1],amount=Number(BigInt(plan.cost)*BigInt(rate)/100n);
+   if(!u.blocked&&amount){if(!wallet(u).every(valid)||!valid(u.balance+amount)||!Number.isSafeInteger(u.revision))throw new PublicError(409,'Upline wallet exceeds limit.');
+    const earned=earn.data()||{direct:0,indirect:0,total:0};if(![earned.direct,earned.indirect,earned.total].every(valid)||!valid(earned.total+amount))throw new PublicError(409,'Commission total exceeds limit.');
+    uplines.push({uid:parent,p:u,earned,level,rate,amount});}
+   parent=u.parent;
+  }
   const date=stamp(),next=wallet(p);next[0]-=plan.cost;
   const contract={uid,orderId:id,giftId:contractId,packageId,kind:plan.kind,name:plan.name,funding:'wallet',policy:plan.policy,
    principal:plan.cost,periodMs:plan.periodMs,periodAmount:plan.periodAmount,periods:plan.periods,totalPayout:plan.periodAmount*plan.periods,
@@ -27,8 +36,16 @@ export async function buyPlan({db,stamp,uid,id,packageId,expectedCost,now=Date.n
   tx.create(db.doc('gcwContracts/'+contractId),contract);
   tx.create(db.doc(`gcwPlayers/${uid}/gifts/${contractId}`),{uid,packageId,name:plan.name,description:plans.terms(plan),days:plan.days,status:'active',mode:'catalogue',value:plan.cost,contractId,reason:'Wallet purchase',actor:'server:investment',createdAt:date});
   tx.set(stateRef,{...s,uid,active:[...s.active,contractId],firstOrderId:s.firstInvestmentCost>0?s.firstOrderId:id,firstInvestmentCost:s.firstInvestmentCost>0?s.firstInvestmentCost:plan.cost,updatedAt:date});
-  tx.create(db.doc('gcwAudit/'+contractId),{kind:'Package purchase',playerId:uid,actor:'server:investment',reason:'Member wallet purchase; no purchase commission',before:wallet(p),after:next,createdAt:date});
+  tx.create(db.doc('gcwAudit/'+contractId),{kind:'Package purchase',playerId:uid,actor:'server:investment',reason:'Member wallet purchase and activation',before:wallet(p),after:next,createdAt:date});
   tx.create(db.doc(`gcwPlayers/${uid}/ledger/${contractId}`),{uid,type:'Package purchase',amount:-plan.cost,held:0,ref:contractId,reason:'Wallet purchase and immediate activation',createdAt:date});
+  tx.create(db.doc('gcwPurchaseCommissions/'+id),{uid,orderId:id,cost:plan.cost,policy:'purchase-v1',createdAt:date});
+  for(const u of uplines){const key='purchase-commission-'+id+'-F'+u.level,after=wallet(u.p);after[0]+=u.amount;
+   tx.update(db.doc('gcwPlayers/'+u.uid),{balance:after[0],revision:u.p.revision+1,lastAuditId:key,updatedAt:date});
+   tx.create(db.doc(`gcwPlayers/${u.uid}/ledger/${key}`),{uid:u.uid,type:'Referral commission',amount:u.amount,held:0,ref:id,reason:'F'+u.level+' paid package purchase',source:'package-purchase',createdAt:date});
+   tx.create(db.doc(`gcwPlayers/${u.uid}/commissions/${key}`),{buyerUid:uid,buyerName:p.name,orderId:id,level:u.level,percent:u.rate,amount:u.amount,source:'package-purchase',createdAt:date});
+   tx.set(db.doc('gcwEarnings/'+u.uid),{direct:u.earned.direct+(u.level===1?u.amount:0),indirect:u.earned.indirect+(u.level===1?0:u.amount),total:u.earned.total+u.amount,updatedAt:date});
+   tx.create(db.doc('gcwAudit/'+key),{kind:'Referral commission',playerId:u.uid,actor:'server:investment',reason:'F'+u.level+' paid package purchase '+id,before:wallet(u.p),after,createdAt:date});
+  }
   return {id,uid,contractId,status:'approved',replayed:false};
  });
 }
