@@ -1,3 +1,4 @@
+import { queueNotification, deliverNotification } from './notifications.mjs';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 export class PublicError extends Error {
@@ -88,6 +89,7 @@ export async function telegramLogin({ db, auth, stamp, botToken, initData, now =
     const date = stamp();
     const p = newProfile(uid, user, parent, date);
     tx.create(profileRef, p);
+    queueNotification(db, tx, 'registration-' + uid, { kind: 'registration', uid, name: p.name }, date);
     tx.create(db.doc('gcwReferralCodes/' + p.code), { uid });
     // Keep Telegram identity outside financial profiles to preserve the existing admin schema.
     tx.create(db.doc('gcwTelegramAccounts/' + user.id), {
@@ -106,6 +108,7 @@ export async function telegramLogin({ db, auth, stamp, botToken, initData, now =
   });
   // Never mint admin claims; the existing gcwAdmins allowlist remains authoritative.
   const token = await auth.createCustomToken(uid, { telegram_verified: true, telegram_id: String(user.id) });
+  await deliverNotification({ db, stamp }, 'registration-' + uid);
   return { token, uid, telegramId: String(user.id), name: newProfile(uid, user, '', null).name,
     username: String(user.username || '').slice(0, 32) };
 }

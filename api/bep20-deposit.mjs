@@ -1,3 +1,4 @@
+import { deliverNotification } from '../server/notifications.mjs';
 import { PublicError } from '../server/telegram.mjs';
 import { checkChain, createOrder, checkOrder, rpcClient } from '../server/bep20.mjs';
 
@@ -37,7 +38,9 @@ export function makeHandler({ getServices = async () => (await import('../server
       const rpc = getRPC();
       if (body.action === 'create') return json(await createOrder({ ...backend, rpc, uid: identity.uid, id: body.id, value: body.amount }));
       const admin = await backend.db.doc('gcwAdmins/' + identity.uid).get();
-      return json(await checkOrder({ ...backend, rpc, uid: identity.uid, id: body.id, txHash: body.txHash || '', asAdmin: admin.data()?.enabled === true }));
+      const result = await checkOrder({ ...backend, rpc, uid: identity.uid, id: body.id, txHash: body.txHash || '', asAdmin: admin.data()?.enabled === true });
+      if (result.status === 'confirmed') await deliverNotification(backend, 'deposit-' + result.id);
+      return json(result);
     } catch (error) {
       if (error instanceof PublicError) return json({ error: error.message }, error.status);
       console.error('BEP20 deposit service failed:', error.code || error.name);
