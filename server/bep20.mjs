@@ -1,3 +1,4 @@
+import { queueNotification } from './notifications.mjs';
 import { randomInt } from 'node:crypto';
 import { PublicError } from './telegram.mjs';
 
@@ -168,6 +169,7 @@ export async function creditOrder({ db, stamp, uid, id, proof }) {
     tx.create(db.doc('gcwRequests/' + id), { uid, kind: 'deposit', amount, network: 'BSC', address: order.address, txid: proof.txHash,
       paidTxid: proof.txHash, status: 'confirmed', reviewRequired: false, day: Math.floor((order.createdAtMs + 3600000) / 86400000),
       note: 'Blockchain verified', actor: 'server:bep20', createdAt: date, updatedAt: date });
+    queueNotification(db, tx, 'deposit-' + id, { kind: 'deposit', uid, name: p.name, amount, requestId: id }, date);
     const completed = { ...order, status: 'confirmed', txHash: proof.txHash, confirmations: proof.confirmations };
     tx.update(orderRef, { status: 'confirmed', txHash: proof.txHash, confirmations: proof.confirmations, updatedAt: date });
     if (!marker.exists) tx.create(markerRef, { uid, requestId: id, actor: 'server:bep20', createdAt: date });

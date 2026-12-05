@@ -20,6 +20,10 @@
     "api/investments.mjs": {
       "includeFiles": "server/**",
       "maxDuration": 30
+    },
+    "api/notifications.mjs": {
+      "includeFiles": "server/**",
+      "maxDuration": 30
     }
   }
 }

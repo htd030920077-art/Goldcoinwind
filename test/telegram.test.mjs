@@ -51,6 +51,8 @@ test('creates a zero wallet and counts an invitation exactly once across repeate
   const f = fixture(inviter), raw = signed({ start_param: 'ref_GCWparent' });
   const first = await f.login(raw); await f.login(raw);
   assert.equal(first.uid, 'tg-12345');
+  assert.equal(f.rows.get('gcwNotificationOutbox/registration-tg-12345').kind, 'registration');
+  assert.equal([...f.rows.keys()].filter(k=>k.startsWith('gcwNotificationOutbox/')).length,1);
   assert.equal(f.rows.get('gcwPlayers/tg-12345').parent, 'parent');
   assert.equal(f.rows.get('gcwPlayers/tg-12345').balance, 0);
   assert.equal(f.rows.get('gcwPlayers/tg-12345').email, '');
@@ -71,6 +73,7 @@ test('unknown or blocked inviters reject registration without partial writes or 
     const f = fixture(initial);
     await assert.rejects(f.login(signed({ start_param: 'ref_GCWparent' })));
     assert.equal(f.rows.has('gcwPlayers/tg-12345'), false); assert.equal(f.minted(), 0);
+    assert.equal([...f.rows.keys()].some(k=>k.startsWith('gcwNotificationOutbox/')),false);
   }
 });
 test('maintenance/closed registration prevents new accounts but permits existing login', async () => {
@@ -78,6 +81,7 @@ test('maintenance/closed registration prevents new accounts but permits existing
   await assert.rejects(f.login());
   f.rows.set('gcwPlayers/tg-12345', { balance: 45, blocked: false });
   await f.login(); assert.equal(f.rows.get('gcwPlayers/tg-12345').balance, 45);
+  assert.equal(f.rows.has('gcwNotificationOutbox/registration-tg-12345'),false);
 });
 test('blocked Firestore users and disabled Auth users never receive a token', async () => {
   const blocked = fixture({ 'gcwPlayers/tg-12345': { blocked: true } });

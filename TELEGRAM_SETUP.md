@@ -132,3 +132,20 @@ Phản hồi gửi qua JSON webhook theo Bot API: không gọi gửi tin hàng l
 - Cần xuất bản `firestore.rules` mới: chặn tạo đơn mua từ client cũ và thêm điều kiện gói trả phí khi rút. Backend mua gói dùng Firebase Admin hiện có; không cần cung cấp thêm khóa bí mật.
 
 Chính sách `plans-v3` áp dụng cho lượt mua mới: gói 15 USDT 6%/ngày và gói từ 50 USDT 7%/ngày, cùng thời hạn 50 ngày. Hợp đồng `plans-v2` đã kích hoạt giữ nguyên số kỳ, số tiền và phần mô tả cũ.
+
+
+## QR tương thích sàn và hai bot thông báo
+
+QR mặc định của đơn nạp chứa địa chỉ nhận BEP20 thuần. Trình quét ở ô địa chỉ rút của sàn không hỗ trợ EIP-681 nên trước đây dán cả URI và báo sai địa chỉ. Sàn không đảm bảo tự điền số tiền: chọn USDT / BNB Smart Chain (BEP20), dùng nút **Sao chép số tiền chính xác**, bảo đảm số nhận sau phí rút bằng số đơn. QR chứa mạng/token/số tiền vẫn có trong mục ví hỗ trợ liên kết thanh toán. Không cộng số dư chỉ vì đã quét QR. Không tạo đơn khác khi đơn hiện tại còn chờ và chưa hết hạn.
+
+Thêm vào **Vercel → project goldcoinwind-telegram → Settings → Environment Variables → Production** rồi redeploy:
+
+- `REGISTRATION_NOTIFY_BOT_TOKEN`: token bot thông báo đăng ký.
+- `DEPOSIT_NOTIFY_BOT_TOKEN`: token bot thông báo nạp tiền.
+- `TELEGRAM_NOTIFY_CHAT_ID`: ID chat nhận thông báo.
+
+Không thay `TELEGRAM_BOT_TOKEN` của bot đăng nhập. Không lưu token vào mã frontend, GitHub, hoặc ảnh cấu hình công khai. Tài khoản nhận thông báo phải bấm Start với cả hai bot trước.
+
+Đăng ký chỉ tạo sự kiện trong transaction tạo hồ sơ mới. Sau khi tạo custom token thành công mới thử gửi; đăng nhập lại không tạo sự kiện đăng ký mới. Nạp tự xác minh tạo sự kiện trong cùng transaction cộng ví; gửi sau commit. Khoản nạp admin duyệt được server kiểm tra trạng thái confirmed, ledger và audit cộng đủ balance/deposited, rồi mới gửi. Admin cộng số dư, giftcode, hoa hồng, đơn đang chờ và khoản nạp thất bại không gửi thông báo nạp thành công.
+
+Outbox `gcwNotificationOutbox` chỉ server truy cập; không cần thay Firestore rules. Một mã sự kiện được claim trước khi gửi để hai thiết bị không gửi trùng. Thiếu cấu hình để pending; Telegram từ chối rõ ràng thì thử lại sau tối thiểu 60 giây trên lần đăng nhập/kiểm tra tiếp theo. Timeout hoặc lỗi mạng không rõ đã giao tin hay chưa để uncertain/sending và không tự gửi lại, tránh tin trùng. Chưa có cron gửi nền. Lỗi bot không đảo ngược đăng ký hay giao dịch ví. Không gửi tin thử giả như một sự kiện thật.

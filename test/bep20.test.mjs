@@ -53,6 +53,7 @@ test('confirmed transfer credits the full received amount once, records receipt,
  const f=fixture();f.rows.set('gcwBep20Orders/'+id,f.order);const proof=await verifyTransfer({...f,txHash});
  const [a,b]=await Promise.all([creditOrder({...f,uid:'member',id,proof}),creditOrder({...f,uid:'member',id,proof})]);
  assert.equal(a.status,'confirmed');assert.equal(b.status,'confirmed');assert.equal(f.rows.get('gcwPlayers/member').balance,5000123);
+ assert.equal(f.rows.get('gcwNotificationOutbox/deposit-'+id).amount,5000123);assert.equal(f.rows.get('gcwNotificationOutbox/deposit-'+id).status,'pending');
  assert.equal(f.rows.get('gcwPlayers/member').deposited,5000123);assert.equal(f.rows.get('gcwPlayers/member').revision,1);
  assert.equal(f.rows.get('gcwPlayers/f1').balance,500012);assert.equal(f.rows.get('gcwPlayers/f2').balance,150003);assert.equal(f.rows.get('gcwPlayers/f3').balance,100002);
  assert.equal(f.rows.get('gcwTeamStats/f1').fundedCount,1);assert.equal(f.rows.get('gcwRequests/'+id).status,'confirmed');

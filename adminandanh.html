@@ -503,6 +503,7 @@ window.GWSparkPaymentRepository=function(fs,db,actor,event){
    if(funded)GWSparkFinance.writeFunded(fs,db,tx,funded);
    if(transferRef)tx.set(transferRef,{requestId:id,uid:r.uid,createdAt:stamp(),actor:actor()});
   });
+  if(status==='confirmed')await window.GWNotifyDeposit?.(id);
  }
  };
 };
@@ -736,6 +737,14 @@ window.GWLedger={isAdminCredit,isRealDeposit,freshRows};
 <script data-source="bep20-client.js">(function(){
 'use strict';
 const config=window.GW_TELEGRAM_CONFIG||{},store=window.GWBep20={current:null,orders:[],working:false};
+window.GWNotifyDeposit=async id=>{
+ try{
+  const url=new URL(config.authEndpoint||'/api/telegram-auth',location.origin);url.pathname='/api/notifications';url.search='';url.hash='';
+  const token=await GWSpark.backendToken();
+  await fetch(url.href,{method:'POST',credentials:'omit',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({action:'deposit',id}),signal:AbortSignal.timeout(15000)});
+ }catch{/* A committed balance update stays successful if notifications are unavailable. */}
+};
+
 function endpoint(){const base=new URL(config.authEndpoint||'/api/telegram-auth',location.origin);base.pathname='/api/bep20-deposit';base.search='';base.hash='';return base.href;}
 function key(){return 'gcw-bep20-order-'+(window.GWCloud?.uid||'');}
 function changed(){window.dispatchEvent(new Event('gw-bep20-changed'));}
