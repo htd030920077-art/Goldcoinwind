@@ -20,7 +20,7 @@ async function request(body){
   const token=await GWSpark.backendToken(),controller=new AbortController(),timer=setTimeout(()=>controller.abort(),28000);
   let response;try{response=await fetch(endpoint(),{method:'POST',credentials:'omit',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(body),signal:controller.signal});}finally{clearTimeout(timer);}
   let data;try{data=await response.json();}catch{throw Error('Máy chủ nạp chưa được triển khai hoặc đang lỗi. Chưa xác nhận khoản nạp.');}
-  if(!response.ok)throw Error(data.error||'Không thể kiểm tra khoản nạp.');
+  if(!response.ok){window.GWTelegram?.membershipError(data);throw Error(data.error||'Không thể kiểm tra khoản nạp.');}
   if(data.uid!==uid&&!GWSpark.isAdmin)throw Error('Đơn nạp không thuộc tài khoản đang đăng nhập.');
   if(!GWSpark.isAdmin&&window.GWCloud.uid===uid){store.current=data;try{localStorage.setItem(key(),data.id);}catch{}}
   store.lastError='';changed();return data;

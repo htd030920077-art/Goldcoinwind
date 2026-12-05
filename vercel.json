@@ -24,6 +24,10 @@
     "api/notifications.mjs": {
       "includeFiles": "server/**",
       "maxDuration": 30
+    },
+    "api/telegram-membership.mjs": {
+      "includeFiles": "server/**",
+      "maxDuration": 30
     }
   }
 }

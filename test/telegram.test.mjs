@@ -13,7 +13,7 @@ function signed(extra = {}) {
   p.set('hash', createHmac('sha256', key).update(data).digest('hex'));
   return p.toString();
 }
-function fixture(initial = {}) {
+function fixture(initial = {}, membershipCheck) {
   const rows = new Map(Object.entries(initial));
   let minted = 0;
   const db = { doc: p => p, async runTransaction(fn) {
@@ -31,7 +31,7 @@ function fixture(initial = {}) {
     async createCustomToken(uid, claims) { minted++; assert.equal(claims.telegram_verified, true); assert.equal(claims.admin, undefined); return 'custom:' + uid; }
   };
   return { rows, auth, minted: () => minted,
-    login: (data = signed(), time = now) => telegramLogin({ db, auth, stamp: () => time, botToken: token, initData: data, now: time }) };
+    login: (data = signed(), time = now) => telegramLogin({ db, auth, stamp: () => time, botToken: token, initData: data, now: time, ...(membershipCheck?{membershipCheck}:{}) }) };
 }
 const inviter = { 'gcwPlayers/parent': { uid: 'parent', blocked: false }, 'gcwReferralCodes/GCWparent': { uid: 'parent' } };
 
@@ -108,4 +108,12 @@ test('registrations between old Dec 5 and new Dec 10 deadlines count; exact new 
   assert.equal(before.rows.get('gcwReferralCounts/parent').count,1);
   const after = fixture(inviter);await after.login(signed({auth_date:String(boundary/1000),start_param:'ref_GCWparent'}),boundary);
   assert.ok(after.rows.has('gcwTeams/parent/members/tg-12345'));assert.equal(after.rows.has('gcwReferralCounts/parent'),false);
+});
+
+test('group verification runs before registration or token minting, including every returning login',async()=>{
+ let joined=false,checks=0;
+ const f=fixture({},async()=>{checks++;if(!joined)throw Object.assign(Error('Join group first'),{code:'GROUP_MEMBERSHIP_REQUIRED'});});
+ await assert.rejects(f.login());assert.equal(f.minted(),0);assert.equal(f.rows.has('gcwPlayers/tg-12345'),false);assert.equal(f.rows.has('gcwNotificationOutbox/registration-tg-12345'),false);
+ joined=true;await f.login();await f.login();assert.equal(checks,3);assert.equal(f.minted(),2);
+ joined=false;await assert.rejects(f.login());assert.equal(f.minted(),2);assert.equal(checks,4);
 });

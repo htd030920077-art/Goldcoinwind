@@ -78,7 +78,7 @@ for (const file of ['index.html', 'adminandanh.html']) {
     data.set('gcwRequests/withdraw', {uid:'member',kind:'withdraw',network:'BSC',amount:SCALE,status:'pending'});
     await assert.rejects(payments.reviewPayment('withdraw','confirmed','Manual approval','',false,'direct'),/chỉ áp dụng/);
   });
-  test(file + ': every approved manual deposit pays 10/3/2 once; legacy paid eligibility stays valid', async () => {
+  test(file + ': manual deposits no longer pay commissions; legacy withdrawal eligibility stays valid', async () => {
     const {payments,data,context}=setup(file);
     data.get('gcwPlayers/member').parent='f1';
     for(const [uid,parent]of [['f1','f2'],['f2','f3'],['f3','']])data.set('gcwPlayers/'+uid,{...data.get('gcwPlayers/member'),uid,parent,balance:0,deposited:0});
@@ -86,11 +86,24 @@ for (const file of ['index.html', 'adminandanh.html']) {
     data.set('gcwRequests/second',{uid:'member',kind:'deposit',network:'BSC',amount:10*SCALE,status:'pending',txid:''});
     await payments.reviewPayment('second','confirmed','Confirmed second','0x'+'b'.repeat(64));
     await payments.reviewPayment('second','confirmed','Confirmed second','0x'+'b'.repeat(64));
-    assert.equal(data.get('gcwPlayers/f1').balance,2*SCALE);
-    assert.equal(data.get('gcwPlayers/f2').balance,600000);
-    assert.equal(data.get('gcwPlayers/f3').balance,400000);
+    assert.equal(data.get('gcwPlayers/f1').balance,0);
+    assert.equal(data.get('gcwPlayers/f2').balance,0);
+    assert.equal(data.get('gcwPlayers/f3').balance,0);
     assert.equal(context.GWSparkFinance.withdrawEligible({deposited:SCALE},{firstOrderId:'legacy',firstInvestmentCost:0}),true);
     assert.equal(context.GWSparkFinance.withdrawEligible({deposited:SCALE},{firstOrderId:'',firstInvestmentCost:0}),false);
+  });
+
+  test(file + ': legacy paid package approvals pay purchase commissions without requiring a deposit and skip already commissioned linked deposits', async()=>{
+    for(const previouslyPaid of [false,true]){
+      const {investments,data,context,mock,event}=setup(file);data.get('gcwPlayers/member').parent='f1';
+      data.set('gcwPlayers/f1',{...data.get('gcwPlayers/member'),uid:'f1',parent:'',balance:0});
+      await investments.requestPackage(context.GWSparkFinance.SPECIAL,0,'legacy-purchase');
+      if(previouslyPaid)data.set('gcwDepositCommissions/legacy-purchase',{uid:'member'});
+      const admin=context.GWSparkInvestmentRepository(mock,{},()=>'admin',event);
+      await admin.reviewPackage('legacy-purchase','approved','Approve purchased plan');
+      await admin.reviewPackage('legacy-purchase','approved','Approve purchased plan');
+      assert.equal(data.get('gcwPlayers/f1').balance,previouslyPaid?0:SCALE);
+    }
   });
   test(file + ': verified review still requires TXID and prevents reuse across both paths', async () => {
     const {payments,data} = setup(file);

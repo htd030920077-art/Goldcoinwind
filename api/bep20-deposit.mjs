@@ -1,3 +1,4 @@
+import { requireMembership, membershipResponse } from '../server/membership.mjs';
 import { deliverNotification } from '../server/notifications.mjs';
 import { PublicError } from '../server/telegram.mjs';
 import { checkChain, createOrder, checkOrder, rpcClient } from '../server/bep20.mjs';
@@ -29,6 +30,7 @@ export function makeHandler({ getServices = async () => (await import('../server
       const backend = await getServices(); let identity;
       try { identity = await backend.auth.verifyIdToken(bearer, true); } catch { return json({ error: 'Phiên đăng nhập đã hết hạn hoặc bị khóa.' }, 401); }
       if (!identity.uid || identity.firebase?.sign_in_provider === 'anonymous') return json({ error: 'Tài khoản không hợp lệ.' }, 403);
+   await requireMembership(backend,identity);
       const now = Date.now(), limit = body.action === 'create' ? 8000 : 5000;
       await backend.db.runTransaction(async tx => {
         const ref = backend.db.doc('gcwBep20Rate/' + identity.uid), old = await tx.get(ref);
@@ -42,6 +44,7 @@ export function makeHandler({ getServices = async () => (await import('../server
       if (result.status === 'confirmed') await deliverNotification(backend, 'deposit-' + result.id);
       return json(result);
     } catch (error) {
+      if(error.code?.startsWith('GROUP_'))return json(membershipResponse(error),error.status);
       if (error instanceof PublicError) return json({ error: error.message }, error.status);
       console.error('BEP20 deposit service failed:', error.code || error.name);
       return json({ error: 'Dịch vụ nạp tạm chưa sẵn sàng. Chưa xác nhận khoản nạp; hãy thử lại sau.' }, 503);

@@ -149,3 +149,18 @@ Không thay `TELEGRAM_BOT_TOKEN` của bot đăng nhập. Không lưu token vào
 Đăng ký chỉ tạo sự kiện trong transaction tạo hồ sơ mới. Sau khi tạo custom token thành công mới thử gửi; đăng nhập lại không tạo sự kiện đăng ký mới. Nạp tự xác minh tạo sự kiện trong cùng transaction cộng ví; gửi sau commit. Khoản nạp admin duyệt được server kiểm tra trạng thái confirmed, ledger và audit cộng đủ balance/deposited, rồi mới gửi. Admin cộng số dư, giftcode, hoa hồng, đơn đang chờ và khoản nạp thất bại không gửi thông báo nạp thành công.
 
 Outbox `gcwNotificationOutbox` chỉ server truy cập; không cần thay Firestore rules. Một mã sự kiện được claim trước khi gửi để hai thiết bị không gửi trùng. Thiếu cấu hình để pending; Telegram từ chối rõ ràng thì thử lại sau tối thiểu 60 giây trên lần đăng nhập/kiểm tra tiếp theo. Timeout hoặc lỗi mạng không rõ đã giao tin hay chưa để uncertain/sending và không tự gửi lại, tránh tin trùng. Chưa có cron gửi nền. Lỗi bot không đảo ngược đăng ký hay giao dịch ví. Không gửi tin thử giả như một sự kiện thật.
+
+
+## Hoa hồng mua gói và bắt buộc tham gia nhóm
+
+Chính sách mới thay thế hoa hồng nạp tiền: mỗi lần mua gói trả phí thành công trả F1 10%, F2 3%, F3 2% theo giá trị gói. Không yêu cầu người mua hoặc cấp trên phải từng nạp tiền. Tiền mua có thể là số dư khả dụng; chỉ cộng số dư hoặc nạp tiền chưa tạo hoa hồng. Gói tặng/miễn phí không có hoa hồng. Đơn mua, trừ ví, hợp đồng và hoa hồng được ghi trong cùng transaction; gửi lại cùng BUY không trả lại. Giữ nguyên các khoản đã trả; không tính hồi tố đơn mua cũ. Đơn chờ cũ chỉ trả khi được duyệt mua; nếu khoản nạp liên kết cùng ID đã trả hoa hồng trước đây thì không trả hai lần cho cùng đơn.
+
+Gói `daily-7-v1`: 7 USDT, 0,42 USDT mỗi 24 giờ trong 50 ngày (tổng 21 USDT, không hoàn thêm vốn). Gói 15 USDT và các lịch cũ giữ nguyên. Gói mới giữ mốc mở bán 10/12/2026 UTC+1. Logo USDT được nhúng cục bộ dùng chung cho gói 7 và 15, không phụ thuộc URL ảnh ngoài.
+
+Nhóm bắt buộc là nhóm đang gắn trong app: `https://t.me/goldcoinwind`. Thêm `@GoldCoinWin_bot` làm quản trị viên nhóm trước. `GET /api/telegram-membership` kiểm tra `botAdmin`; chỉ khi `botAdmin: true` mới đặt `TELEGRAM_REQUIRE_GROUP=true` ở Vercel Production và redeploy. Không bật cờ khi bot chưa đủ quyền. Đây là điều kiện mở Mini App, không thay đổi quyền mở cuộc trò chuyện Telegram hoặc lệnh /start.
+
+Máy chủ dùng `getChatMember` với ID đã xác minh bằng chữ ký Telegram, trước khi tạo hồ sơ hoặc cấp token. Mỗi lần mở mới đều kiểm tra lại; trở về app từ nền/BFCache dùng Firebase token có kiểm tra thu hồi để kiểm tra lại, không tin trạng thái lưu ở trình duyệt. Mua gói và nạp tự xác minh cũng kiểm tra ở API. Popup không có nút bỏ qua; Telegram lỗi hoặc bot thiếu quyền thì không cho qua bước kiểm tra. Quản trị viên đăng nhập bằng email vẫn dùng trang admin hiện tại.
+
+Trạng thái `member`, `administrator`, `creator`, hoặc `restricted` có `is_member=true` được chấp nhận. `left`, `kicked`, yêu cầu tham gia đang chờ hoặc trạng thái không xác định bị chặn. `gcwTelegramMembership/{uid}` lưu lần kiểm tra, từng tham gia, lần phát hiện rời/tham gia lại. Việc phát hiện rời dựa trên lần kiểm tra mới; không có lịch quét nền toàn bộ thành viên. Nếu đã từng được xác nhận tham gia rồi rời nhóm, popup yêu cầu tham gia lại. Dữ liệu ví/hợp đồng không bị xóa khi rời nhóm.
+
+Backend ghi marker hoa hồng và kiểm tra nhóm bằng Firebase Admin. Không thay đổi Firestore rules cho bản này; quyền đọc/ghi trực tiếp Firestore vẫn theo quy tắc hiện tại. Membership gate chặn đăng nhập mới, giao diện Mini App và các API nêu trên; không phải biện pháp thu hồi tức thì mọi Firebase ID token đã cấp trước đó.
