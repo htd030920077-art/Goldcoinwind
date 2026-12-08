@@ -222,6 +222,46 @@ export async function checkOrder({ db, rpc, stamp, uid, id, txHash = '', now = D
   return { ...publicOrder(order), expired: now > order.expiresAtMs };
 }
 
+// A TXID lookup can only fulfil an invoice belonging to the verified caller.
+// It reuses the same transfer proof and atomic settlement as automatic checks.
+export async function lookupPayment({ db, rpc, stamp, uid, txHash, id = '' }) {
+  if (!hash(txHash)) throw new PublicError(400, 'TXID phải có dạng 0x và 64 ký tự hexadecimal.');
+  txHash = txHash.toLowerCase();
+  async function finish(order, knownReceipt) {
+    if (order.status === 'confirmed') {
+      if (order.txHash?.toLowerCase() !== txHash) throw new PublicError(400, 'TXID không khớp bill đã xác nhận.');
+      return { ...publicOrder(order), lookupStatus: 'fulfilled', lookupTxHash: txHash };
+    }
+    const receipt=knownReceipt||await rpc('eth_getTransactionReceipt',[txHash]);
+    if(!receipt)return {...publicOrder(order),lookupStatus:'not_found',lookupTxHash:txHash};
+    const proof = await verifyTransfer({ rpc, order, txHash });
+    if (proof.pending) return { ...publicOrder(order), confirmations: proof.confirmations, lookupStatus: 'confirming', lookupTxHash: txHash };
+    if (order.status !== 'pending') throw new PublicError(409, 'Khoản chuyển khớp bill đã đóng và giải phóng suất. Hãy gửi TXID cùng mã bill cho admin để đối soát; chưa cộng gói hoặc tiền lần nữa.');
+    const result = await creditOrder({ db, stamp, uid, id: order.id, proof });
+    if(result.txHash?.toLowerCase()!==txHash)throw new PublicError(409,'Bill đã được xử lý bằng TXID khác. Hãy gửi giao dịch này cho admin đối soát.');
+    return { ...result, lookupStatus: 'fulfilled', lookupTxHash: txHash };
+  }
+  if (id) return finish(await loadOrder(db, uid, id));
+  const [chain, receipt] = await Promise.all([rpc('eth_chainId'), rpc('eth_getTransactionReceipt', [txHash])]);
+  if (qty(chain) !== 56n) throw new PublicError(503, 'Sai mạng blockchain.');
+  if (!receipt) return { uid, lookupStatus: 'not_found', lookupTxHash: txHash, chainId: CHAIN };
+  if (receipt.transactionHash?.toLowerCase() !== txHash || qty(receipt.status) !== 1n) throw new PublicError(400, 'Giao dịch chưa thành công hoặc TXID không khớp.');
+  const transfers = (receipt.logs || []).filter(log => !log.removed && log.address?.toLowerCase() === TOKEN && log.topics?.length === 3 && log.topics[0]?.toLowerCase() === TRANSFER);
+  const amounts = [...new Set(transfers.map(log => qty(log.data)).filter(n => n > 0n && n % 1000000000000n === 0n).map(n => Number(n / 1000000000000n)).filter(Number.isSafeInteger))];
+  if (!amounts.length || amounts.length > 8) throw new PublicError(400, 'Không có khoản USDT BEP20 phù hợp hoặc giao dịch có quá nhiều khoản chuyển. Hãy nhập mã bill để đối chiếu.');
+  const block = Number(qty(receipt.blockNumber)), canonical = await rpc('eth_getBlockByNumber', [receipt.blockNumber, false]);
+  if (!canonical || canonical.hash?.toLowerCase() !== receipt.blockHash?.toLowerCase()) throw new PublicError(409, 'Blockchain đang cập nhật. Hãy thử lại sau.');
+  const time = Number(qty(canonical.timestamp)) * 1000;
+  // Equality filters use Firestore's existing single-field index merging.
+  const matches = await Promise.all(amounts.map(value => db.collection('gcwBep20Orders').where('uid', '==', uid).where('amountDue', '==', value).limit(50).get()));
+  const candidates = matches.flatMap(s => s.docs.map(d => d.data())).filter(order =>
+    order.uid === uid && block > order.startBlock && time >= order.createdAtMs - 2000 && time <= order.expiresAtMs &&
+    transfers.some(log => log.topics[2]?.toLowerCase() === '0x' + order.address?.slice(2).toLowerCase().padStart(64, '0') && qty(log.data) === BigInt(order.amountDue) * 1000000000000n));
+  if (!candidates.length) return { uid, lookupStatus: 'no_order', lookupTxHash: txHash, chainId: CHAIN };
+  if (candidates.length !== 1) throw new PublicError(409, 'Có nhiều bill cần đối chiếu. Hãy nhập mã bill để kiểm tra chính xác.');
+  return finish(candidates[0],receipt);
+}
+
 // Archive the invoice display, never delete a payment, transfer or wallet record.
 // A package slot can be released only after the payment window was fully checked.
 export async function dismissOrder({ db, rpc, stamp, uid, id, now = Date.now() }) {

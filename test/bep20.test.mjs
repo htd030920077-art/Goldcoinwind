@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createOrder, verifyTransfer, creditOrder, checkOrder, dismissOrder, TOKEN, TRANSFER } from '../server/bep20.mjs';
+import { createOrder, verifyTransfer, creditOrder, checkOrder, dismissOrder, lookupPayment, TOKEN, TRANSFER } from '../server/bep20.mjs';
 import { makeHandler } from '../api/bep20-deposit.mjs';
 
 const now = Date.parse('2026-12-04T00:00:00Z'), id = 'BEP-11111111-1111-1111-1111-111111111111';
@@ -23,12 +23,15 @@ function fixture() {
    const next=new Map(rows);for(const [mode,key,data] of writes){if(mode==='create'&&next.has(key))throw Error('Already exists');if(mode==='update'&&!next.has(key))throw Error('Missing');next.set(key,structuredClone(['merge','update'].includes(mode)?{...next.get(key),...data}:data));}
    rows.clear();for(const [key,value]of next)rows.set(key,value);return value;
  });queue=result.catch(()=>{});return result;}};
+ const queries=[];db.collection=name=>{
+  function query(filters=[],cap=50){return {where:(field,operator,value)=>{assert.equal(operator,'==');return query([...filters,[field,value]],cap);},limit:n=>query(filters,n),get:async()=>{queries.push({name,filters});return {docs:[...rows.entries()].filter(([path,data])=>path.startsWith(name+'/')&&!path.slice(name.length+1).includes('/')&&filters.every(([field,value])=>data[field]===value)).slice(0,cap).map(([path,data])=>({id:path.split('/').pop(),data:()=>structuredClone(data)}))};}};}return query();
+ };
  const stamp=()=>now;
  const order={id,uid:'member',amountDue:5000123,requestedAmount:5000000,address:destination,createdAtMs:now,expiresAtMs:now+1800000,startBlock:100,scanCursor:100,status:'pending'};
  let receipt={transactionHash:txHash,status:'0x1',blockNumber:'0x65',blockHash,logs:[{address:TOKEN,transactionHash:txHash,blockHash,logIndex:'0x2',topics:[TRANSFER,'0x'+'0'.repeat(64),'0x'+destination.slice(2).padStart(64,'0')],data:'0x'+(5000123n*1000000000000n).toString(16)}]};
  let head='0x70',chain='0x38',canonical={hash:blockHash,timestamp:'0x'+BigInt((now+1000)/1000).toString(16)};
  const rpc=async(method)=>{switch(method){case'eth_chainId':return chain;case'eth_call':return'0x12';case'eth_blockNumber':return head;case'eth_getTransactionReceipt':return structuredClone(receipt);case'eth_getBlockByNumber':return canonical;case'eth_getLogs':return structuredClone(receipt.logs);default:throw Error(method)}};
- return {rows,db,stamp,order,rpc,receipt:()=>receipt,setReceipt:r=>receipt=r,setHead:h=>head=h,setChain:c=>chain=c,setCanonical:c=>canonical=c};
+ return {rows,db,stamp,order,rpc,queries,receipt:()=>receipt,setReceipt:r=>receipt=r,setHead:h=>head=h,setChain:c=>chain=c,setCanonical:c=>canonical=c};
 }
 test('exact payment verification rejects wrong chain, asset, recipient, amount, failed/old/reorged transfers',async()=>{
  const f=fixture();assert.equal((await verifyTransfer({...f,txHash})).pending,false);
@@ -166,4 +169,34 @@ test('dismissing an old bill allows immediate creation of a fresh invoice withou
  assert.equal((await req({action:'dismiss',id})).status,200);
  assert.equal((await req({action:'create',id:otherID,amount:'10',packageId:'special-dec5-2026'})).status,200);
  assert.equal((await req({action:'create',id:otherID,amount:'10',packageId:'special-dec5-2026'})).status,429);
+});
+
+test('TXID lookup automatically matches only the caller invoice and activates the frozen package exactly once',async()=>{
+ const f=fixture(),created=globalThis.GWPlans.OPEN_AT+1000;
+ await createOrder({...f,uid:'member',id,value:'7',packageId:'daily-7-v1',now:created,random:()=>123});
+ const r=f.receipt();r.blockNumber='0x71';r.logs[0].data='0x'+(7000123n*1000000000000n).toString(16);f.setHead('0x80');f.setCanonical({hash:blockHash,timestamp:'0x'+BigInt((created+1000)/1000).toString(16)});
+ const [a,b]=await Promise.all([lookupPayment({...f,uid:'member',txHash}),lookupPayment({...f,uid:'member',txHash})]);
+ assert.equal(a.lookupStatus,'fulfilled');assert.equal(b.lookupStatus,'fulfilled');assert.equal(a.id,id);assert.equal(f.rows.get('gcwPlayers/member').balance,0);assert.equal(f.rows.get('gcwPlayers/f1').balance,700000);
+ assert.equal([...f.rows.keys()].filter(k=>k.startsWith('gcwContracts/')).length,1);assert.ok(f.queries.every(q=>q.filters.some(([key,value])=>key==='uid'&&value==='member')));
+});
+test('TXID lookup supports hidden legacy bills, pending confirmations, unknown transactions and privacy-safe no-match results',async()=>{
+ const pending=fixture();pending.rows.set('gcwBep20Orders/'+id,pending.order);pending.setHead('0x66');
+ const first=await lookupPayment({...pending,uid:'member',id,txHash});assert.equal(first.lookupStatus,'confirming');assert.equal(first.confirmations,2);assert.equal(pending.rows.get('gcwPlayers/member').balance,0);
+ pending.setHead('0x70');pending.rows.get('gcwBep20Orders/'+id).dismissedAt=now;
+ const done=await lookupPayment({...pending,uid:'member',id,txHash});assert.equal(done.lookupStatus,'fulfilled');assert.equal(done.dismissed,true);assert.equal(pending.rows.get('gcwPlayers/member').balance,5000123);
+ const missing=fixture();missing.setReceipt(null);assert.equal((await lookupPayment({...missing,uid:'member',txHash})).lookupStatus,'not_found');missing.rows.set('gcwBep20Orders/'+id,missing.order);assert.equal((await lookupPayment({...missing,uid:'member',id,txHash})).lookupStatus,'not_found');
+ const foreign=fixture();foreign.rows.set('gcwBep20Orders/'+id,{...foreign.order,uid:'other'});
+ const result=await lookupPayment({...foreign,uid:'member',txHash});assert.equal(result.lookupStatus,'no_order');assert.equal(result.uid,'member');assert.ok(!JSON.stringify(result).includes('other'));assert.equal(foreign.rows.get('gcwPlayers/member').balance,0);
+});
+test('TXID lookup rejects foreign IDs, wrong hashes, failed/wrong-asset payments and closed invoices without granting credit',async()=>{
+ const foreign=fixture();foreign.rows.set('gcwBep20Orders/'+id,foreign.order);await assert.rejects(lookupPayment({...foreign,uid:'other',id,txHash}),e=>e.status===404);
+ await assert.rejects(lookupPayment({...foreign,uid:'member',txHash:'bad'}),e=>e.status===400);
+ for(const change of [r=>r.status='0x0',r=>r.logs[0].address='0x'+'2'.repeat(40)]){const f=fixture(),r=f.receipt();change(r);await assert.rejects(lookupPayment({...f,uid:'member',txHash}));assert.equal(f.rows.get('gcwPlayers/member').balance,0);}
+ const closed=fixture();closed.rows.set('gcwBep20Orders/'+id,{...closed.order,status:'expired'});await assert.rejects(lookupPayment({...closed,uid:'member',id,txHash}),e=>e.status===409);assert.equal(closed.rows.get('gcwPlayers/member').balance,0);
+ const done=fixture();done.rows.set('gcwBep20Orders/'+id,{...done.order,status:'confirmed',txHash});await assert.rejects(lookupPayment({...done,uid:'member',id,txHash:'0x'+'c'.repeat(64)}),e=>e.status===400);
+});
+test('lookup endpoint requires a revoked-aware identity and ignores forged owner/proof fields',async()=>{
+ const f=fixture();f.rows.set('gcwBep20Orders/'+id,f.order);const handler=makeHandler({getServices:async()=>({...f,auth:{verifyIdToken:async(_token,revoked)=>{assert.equal(revoked,true);return {uid:'other'};}}}),getRPC:()=>f.rpc});
+ const req=token=>handler.fetch(new Request('https://test/api/bep20-deposit',{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+'x'.repeat(30)}:{})},body:JSON.stringify({action:'lookup',id,txHash,uid:'member',proof:{pending:false}})}));
+ assert.equal((await req(false)).status,401);assert.equal((await req(true)).status,404);assert.equal(f.rows.get('gcwPlayers/member').balance,0);
 });
