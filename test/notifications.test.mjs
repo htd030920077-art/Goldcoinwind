@@ -71,3 +71,9 @@ test('notification endpoint rejects missing/revoked authentication before readin
   assert.equal((await handler.fetch(request())).status,401);
   assert.equal((await handler.fetch(request('Bearer '+ 'x'.repeat(25)))).status,401);assert.equal(reads,0);
 });
+
+test('a committed direct package payment reports activation rather than wallet credit',async()=>{
+ const f=fixture({'gcwNotificationOutbox/deposit-plan':{...deposit,planName:'7 USDT plan'}});
+ await deliverNotification(f.backend,'deposit-plan',f.options);
+ assert.equal(f.calls.length,1);assert.match(f.calls[0][2].text,/đã kích hoạt gói/);assert.ok(!f.calls[0][2].text.includes('đã cộng vào số dư'));
+});

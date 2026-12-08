@@ -46,7 +46,7 @@ function setup(file) {
 }
 
 for (const file of ['index.html', 'adminandanh.html']) {
-  test(file + ': a deposit alone cannot reserve withdrawals; paid activation unlocks them', async () => {
+  test(file + ': only a currently active owned package unlocks withdrawal, including the free 25-friend reward', async () => {
     const {data,context,mock,event} = setup(file);
     const payments=context.GWSparkPaymentRepository(mock,{},()=> 'member',event);
     const address='0x'+'1'.repeat(40);
@@ -55,16 +55,24 @@ for (const file of ['index.html', 'adminandanh.html']) {
     data.set('gcwWithdrawalWallets/'+address,{count:1});
     data.set('gcwWithdrawalWallets/'+address+'/members/member',{uid:'member'});
     const input={amount:'2',network:'BSC',address};
-    await assert.rejects(payments.submitPayment('withdraw',input,'withdraw-1'),/Activate a paid investment/);
+    await assert.rejects(payments.submitPayment('withdraw',input,'withdraw-1'),/active package is required/);
     assert.equal(data.has('gcwRequests/withdraw-1'),false);
     assert.equal(data.get('gcwPlayers/member').held,0);
-    data.set('gcwInvestmentState/member',{firstOrderId:'purchase-1',firstInvestmentCost:15*SCALE,active:[]});
+    data.get('gcwPlayers/member').deposited=0;
+    data.set('gcwInvestmentState/member',{active:['referral-contract']});
+    data.set('gcwContracts/referral-contract',{uid:'member',packageId:'launch-referral-25',kind:'referral',funding:'gift',status:'active',startAt:Date.parse('2026-12-04T00:00:00Z'),periodMs:86400000,periods:2,paidPeriods:0});
     await payments.submitPayment('withdraw',input,'withdraw-1');
     assert.equal(data.get('gcwPlayers/member').held,2*SCALE);
     assert.equal(data.get('gcwPlayers/member').balance,18*SCALE);
     assert.equal(data.get('gcwRequests/withdraw-1').status,'pending');
     await payments.submitPayment('withdraw',input,'withdraw-1');
     assert.equal(data.get('gcwPlayers/member').held,2*SCALE);
+  });
+  test(file + ': completed, paused, revoked, expired and foreign contracts cannot unlock withdrawals',()=>{
+    const {context}=setup(file),now=Date.parse('2026-12-04T12:00:00Z'),p={uid:'member',blocked:false,deposited:0},state={active:['c']};
+    const c={id:'c',uid:'member',kind:'referral',status:'active',startAt:now-1000,periodMs:86400000,periods:2,paidPeriods:0};
+    assert.equal(context.GWSparkFinance.withdrawEligible(p,state,[c]),true);
+    for(const changed of [{status:'paused'},{status:'completed'},{status:'revoked'},{uid:'other'},{startAt:now-3*86400000},{paidPeriods:2}])assert.equal(context.GWSparkFinance.withdrawEligible(p,state,[{...c,...changed}]),false);
   });
   test(file + ': direct deposit credits once with audit, and cannot bypass withdrawal review', async () => {
     const {payments,data} = setup(file);
@@ -89,7 +97,7 @@ for (const file of ['index.html', 'adminandanh.html']) {
     assert.equal(data.get('gcwPlayers/f1').balance,0);
     assert.equal(data.get('gcwPlayers/f2').balance,0);
     assert.equal(data.get('gcwPlayers/f3').balance,0);
-    assert.equal(context.GWSparkFinance.withdrawEligible({deposited:SCALE},{firstOrderId:'legacy',firstInvestmentCost:0}),true);
+    assert.equal(context.GWSparkFinance.withdrawEligible({uid:'member',deposited:SCALE},{firstOrderId:'legacy',firstInvestmentCost:0},[]),false);
     assert.equal(context.GWSparkFinance.withdrawEligible({deposited:SCALE},{firstOrderId:'',firstInvestmentCost:0}),false);
   });
 

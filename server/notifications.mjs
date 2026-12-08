@@ -23,6 +23,7 @@ export async function deliverNotification({ db, stamp }, id, { env = process.env
     const { data, token } = event;
     const text = data.kind === 'registration'
       ? `Thành viên đăng ký thành công\nTên: ${data.name}\nID: ${data.uid}`
+      : data.planName?`Thanh toán thành công — đã kích hoạt gói\nThành viên: ${data.name}\nID: ${data.uid}\nGói: ${data.planName}\nSố tiền: ${(data.amount / 1000000).toFixed(6)} USDT\nMã đơn: ${data.requestId}\nKhông cộng tiền vào số dư ví.`
       : `Nạp tiền thành công — đã cộng vào số dư\nThành viên: ${data.name}\nID: ${data.uid}\nSố tiền: ${(data.amount / 1000000).toFixed(6)} USDT\nMã đơn: ${data.requestId}`;
     let status = 'uncertain', messageId = 0, nextAttemptAt = 0;
     try {

@@ -104,11 +104,27 @@ service cloud.firestore {
         || n == 'SOLANA' && h.matches('[1-9A-HJ-NP-Za-km-z]{64,88}')
         || n == 'TON' && h.matches('([0-9a-fA-F]{64}|[A-Za-z0-9_+/-]{43}=?)'));
     }
-    function hasPaidInvestment(uid) {
-      return exists(/databases/$(database)/documents/gcwInvestmentState/$(uid))
-        && get(/databases/$(database)/documents/gcwInvestmentState/$(uid)).data.get('firstOrderId','') != ''
-        && (get(/databases/$(database)/documents/gcwInvestmentState/$(uid)).data.get('firstInvestmentCost',0) > 0
-          || get(/databases/$(database)/documents/gcwInvestmentState/$(uid)).data.get('firstOrderId','') == 'legacy');
+    function activeContract(uid, id) {
+      let c = get(/databases/$(database)/documents/gcwContracts/$(id)).data;
+      let maturity = c.kind == 'special' && (c.get('maturityAt',0) == 1796425200000 || c.get('maturityAt',0) == 1796684400000) ? 1796857200000 : c.get('maturityAt',0);
+      let end = c.kind == 'special' ? maturity : c.startAt.toMillis() + c.periodMs * c.periods;
+      return c.uid == uid && c.status == 'active' && c.paidPeriods < c.periods
+        && c.startAt <= request.time && request.time.toMillis() < end;
+    }
+    function hasActiveInvestment(uid, id) {
+      let ids = get(/databases/$(database)/documents/gcwInvestmentState/$(uid)).data.active;
+      return id is string && ids.hasAny([id]) && activeContract(uid,id);
+    }
+    // The newly-created request is validated by reservation() exactly once.
+    // Linked wallet/day writes reference that same request; this avoids evaluating
+    // the full financial policy three times in one atomic commit.
+    function linkedWithdrawal(uid, id) {
+      let r = getAfter(/databases/$(database)/documents/gcwRequests/$(id)).data;
+      return signed() && request.auth.uid == uid
+        && !exists(/databases/$(database)/documents/gcwRequests/$(id))
+        && r.uid == uid && r.kind == 'withdraw' && r.status == 'pending' && r.createdAt == request.time
+        && exists(/databases/$(database)/documents/gcwWithdrawalWallets/$(r.address)/members/$(uid))
+        && r.reviewRequired == (get(/databases/$(database)/documents/gcwWithdrawalWallets/$(r.address)).data.count >= 3);
     }
     function reservation(uid, id) {
       let r = getAfter(/databases/$(database)/documents/gcwRequests/$(id)).data;
@@ -118,7 +134,7 @@ service cloud.firestore {
       let daily = getAfter(/databases/$(database)/documents/gcwPlayers/$(uid)/withdrawDays/$(string(r.day))).data;
       let used = exists(/databases/$(database)/documents/gcwPlayers/$(uid)/withdrawDays/$(string(r.day)))
         ? get(/databases/$(database)/documents/gcwPlayers/$(uid)/withdrawDays/$(string(r.day))).data.amount : 0;
-      return signed() && request.auth.uid == uid && appOpen() && p.blocked == false && p.deposited > 0 && hasPaidInvestment(uid)
+      return signed() && request.auth.uid == uid && appOpen() && p.blocked == false && hasActiveInvestment(uid,r.activeContractId)
         && !exists(/databases/$(database)/documents/gcwRequests/$(id))
         && r.uid == uid && r.kind == 'withdraw' && r.status == 'pending'
         && r.day == int((request.time.toMillis() + 3600000) / 86400000)
@@ -164,21 +180,11 @@ service cloud.firestore {
       allow get: if admin() || signed() && (!exists(/databases/$(database)/documents/gcwRequests/$(id)) || resource.data.uid == request.auth.uid);
       allow list: if admin() || signed() && resource.data.uid == request.auth.uid;
       allow create: if signed() && appOpen()
-        && request.resource.data.keys().hasOnly(['uid','kind','amount','network','address','txid','memberId','status','reviewRequired','day','note','createdAt','updatedAt'])
+        && request.resource.data.keys().hasOnly(['uid','kind','amount','network','address','txid','memberId','status','reviewRequired','day','note','activeContractId','createdAt','updatedAt'])
         && request.resource.data.uid == request.auth.uid && request.resource.data.network == 'BSC' && request.resource.data.status == 'pending'
         && request.resource.data.note == '' && request.resource.data.get('reviewRequired',false) is bool && request.resource.data.createdAt == request.time && request.resource.data.updatedAt == request.time
         && get(/databases/$(database)/documents/gcwPlayers/$(request.auth.uid)).data.blocked == false
-        && (request.resource.data.kind == 'withdraw' && reservation(request.auth.uid,id)
-          && exists(/databases/$(database)/documents/gcwWithdrawalWallets/$(request.resource.data.address)/members/$(request.auth.uid))
-          && request.resource.data.reviewRequired == (get(/databases/$(database)/documents/gcwWithdrawalWallets/$(request.resource.data.address)).data.count >= 3)
-          || request.resource.data.kind == 'deposit' && money(request.resource.data.amount)
-            && request.resource.data.amount >= get(/databases/$(database)/documents/gcwSettings/payments).data.minDeposit
-            && request.resource.data.amount <= get(/databases/$(database)/documents/gcwSettings/payments).data.maxDeposit
-            && request.resource.data.address == get(/databases/$(database)/documents/gcwSettings/payments).data.addresses[request.resource.data.network]
-            && (validHash(request.resource.data.network,request.resource.data.txid)
-              || request.resource.data.txid == '' && request.resource.data.get('memberId','') == request.auth.uid)
-            && request.resource.data.get('memberId',request.auth.uid) == request.auth.uid
-            && request.resource.data.day == int((request.time.toMillis() + 3600000) / 86400000));
+        && request.resource.data.kind == 'withdraw' && reservation(request.auth.uid,id);
       allow update: if admin() && resource.data.status == 'pending'
         && request.resource.data.status in ['confirmed','rejected']
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','note','paidTxid','riskReviewed','reviewMode','actor','updatedAt'])
@@ -351,6 +357,13 @@ service cloud.firestore {
         && request.resource.data.updatedAt == request.time;
       allow delete: if false;
     }
+    function memberWalletWrite(uid) {
+      let id = request.resource.data.get('lastAuditId','');
+      return id.matches('request-[A-Za-z0-9-]{1,80}') ? linkedWithdrawal(uid,id.replace('request-',''))
+        : id.matches('payout-.*') ? packagePayout(uid,getAfter(/databases/$(database)/documents/gcwPlayers/$(uid)/ledger/$(id)).data.ref)
+        : id.matches('task-.*') ? fundedTask(uid,id.replace('task-',''))
+        : id.matches('gift-[A-Z0-9-]{6,40}') ? giftCredit(uid,id.replace('gift-','')) : false;
+    }
     match /gcwPlayers/{uid} {
       allow get: if admin() || signed() && request.auth.uid == uid;
       allow list: if admin();
@@ -359,25 +372,20 @@ service cloud.firestore {
         && request.resource.data.blocked == false && request.resource.data.muted == false
         && request.resource.data.revision == 0 && request.resource.data.lastAuditId == ''
         && request.resource.data.createdAt == request.time;
-      allow update: if signed() && request.auth.uid == uid && request.resource.data.lastAuditId.matches('payout-.*')
-          && packagePayout(uid,getAfter(/databases/$(database)/documents/gcwPlayers/$(uid)/ledger/$(request.resource.data.lastAuditId)).data.ref)
-        || signed() && request.auth.uid == uid && request.resource.data.lastAuditId.matches('task-.*')
-          && fundedTask(uid,request.resource.data.lastAuditId.replace('task-',''))
-        || signed() && request.auth.uid == uid && request.resource.data.lastAuditId.matches('request-[A-Za-z0-9-]{1,80}')
-          && reservation(uid,request.resource.data.lastAuditId.replace('request-',''))
-        || signed() && request.auth.uid == uid && request.resource.data.lastAuditId.matches('gift-[A-Z0-9-]{6,40}')
-          && giftCredit(uid, request.resource.data.lastAuditId.replace('gift-', ''))
-        || admin() && player(request.resource.data, uid)
-        && request.resource.data.createdAt == resource.data.createdAt && request.resource.data.parent == resource.data.parent
-        && request.resource.data.get('registrationDevice','') == resource.data.get('registrationDevice','')
-        && request.resource.data.get('registrationGeo',{}) == resource.data.get('registrationGeo',{})
-        && request.resource.data.revision == resource.data.revision + 1
-        && (finance(request.resource.data) == finance(resource.data) || loggedWallet(uid));
+      allow update: if admin()
+        ? player(request.resource.data, uid)
+          && request.resource.data.createdAt == resource.data.createdAt && request.resource.data.parent == resource.data.parent
+          && request.resource.data.get('registrationDevice','') == resource.data.get('registrationDevice','')
+          && request.resource.data.get('registrationGeo',{}) == resource.data.get('registrationGeo',{})
+          && request.resource.data.revision == resource.data.revision + 1
+          && (finance(request.resource.data) == finance(resource.data) || loggedWallet(uid))
+        : signed() && request.auth.uid == uid && memberWalletWrite(uid);
       allow delete: if false;
       match /withdrawDays/{day} {
         allow read: if admin() || signed() && request.auth.uid == uid;
         allow create, update: if admin() || signed() && request.auth.uid == uid
-          && day == string(request.resource.data.day) && reservation(uid,request.resource.data.lastRequest);
+          && day == string(request.resource.data.day) && linkedWithdrawal(uid,request.resource.data.lastRequest)
+          && day == string(getAfter(/databases/$(database)/documents/gcwRequests/$(request.resource.data.lastRequest)).data.day);
         allow delete: if false;
       }
       match /gifts/{id} {

@@ -61,17 +61,17 @@ for(const mode of ['outside','inside','error','html-error','membership']){
   click('button[data-tab=home]');const highest=w.GWSparkLaunch.catalogue(w.GWCloud.state.packages).filter(p=>p.enabled).sort((a,b)=>b.cost-a.cost)[0];
   click('[data-promo-dot="3"]');assert.match(w.document.querySelector('[data-promo-open=highest]').textContent,new RegExp(w.GWI18n.money(highest.cost).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')));click('[data-promo-open=highest]');assert.equal(w.document.activeElement.dataset.planId,highest.id);
   w.GWCloud.state.config.autoBep20Enabled=true;w.GWSpark.backendToken=async()=> 'test-id-token';
-  const payment={id:'BEP-11111111-1111-1111-1111-111111111111',uid:'tg-12345',amountDue:10000123,requestedAmount:10000000,address:'0x'+'1'.repeat(40),status:'pending',expiresAtMs:Date.now()+1800000,paymentUri:'ethereum:test'};
+  const payment={id:'BEP-11111111-1111-1111-1111-111111111111',uid:'tg-12345',amountDue:10000123,requestedAmount:10000000,address:'0x'+'1'.repeat(40),status:'pending',expiresAtMs:Date.now()+1800000,paymentUri:'ethereum:test',plan:w.GWPlans.quote(w.GWPlans.SPECIAL,{config:{specialEnabled:true}})};
   const paymentCalls=[];w.fetch=async(url,options)=>{const body=JSON.parse(options.body);paymentCalls.push(body);assert.equal(options.headers.Authorization,'Bearer test-id-token');return {ok:true,json:async()=>({...payment,status:body.action==='check'?'confirmed':'pending'})};};
   w.GWCloud.state.config.specialEnabled=true;click('button[data-tab=products]');click('[data-action=buy-special]');
   assert.match(w.document.querySelector('#gw-status').textContent,/Fund your wallet/);
-  const deposit=w.document.querySelector('[data-form=auto-deposit]');assert.ok(deposit,JSON.stringify({errors,html:w.document.querySelector('main').innerHTML.slice(0,1600),config:w.GWCloud.state.config.autoBep20Enabled,status:w.document.querySelector('#gw-status').textContent}));deposit.elements.amount.value='10';deposit.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
-  await new Promise(r=>setTimeout(r,30));assert.ok(paymentCalls[0],JSON.stringify({errors,status:w.document.querySelector('#gw-status').textContent,valid:deposit.checkValidity()}));assert.equal(paymentCalls[0].action,'create');assert.equal(paymentCalls[0].amount,'10');
-  assert.match(w.document.querySelector('main').textContent,/10.000123/);assert.match(w.document.querySelector('main').textContent,/not a fee/);assert.ok(w.document.querySelector('#bep20-qr svg'));
+  const deposit=w.document.querySelector('[data-form=auto-deposit]');assert.ok(deposit,JSON.stringify({errors,html:w.document.querySelector('main').innerHTML.slice(0,1600),config:w.GWCloud.state.config.autoBep20Enabled,status:w.document.querySelector('#gw-status').textContent}));deposit.elements.packageId.value='special-dec5-2026';deposit.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+  await new Promise(r=>setTimeout(r,30));assert.ok(paymentCalls[0],JSON.stringify({errors,status:w.document.querySelector('#gw-status').textContent,valid:deposit.checkValidity()}));assert.equal(paymentCalls[0].action,'create');assert.equal(paymentCalls[0].amount,'10');assert.equal(paymentCalls[0].packageId,'special-dec5-2026');
+  assert.match(w.document.querySelector('main').textContent,/10.000123/);assert.match(w.document.querySelector('main').textContent,/no wallet credit/);assert.ok(w.document.querySelector('#bep20-qr svg'));
   assert.equal(w.document.querySelector('#bep20-exact-amount').value,'10.000123');assert.equal(w.document.querySelector('[data-form=auto-deposit] button[type=submit]').disabled,true);
   const originalMatrix=w.QRCode.matrix,encoded=[];w.QRCode.matrix=value=>{encoded.push(value);return originalMatrix(value);};click('button[data-wallet=history]');click('button[data-wallet=deposit]');assert.deepEqual(encoded.slice(-2),[payment.address,payment.paymentUri]);w.QRCode.matrix=originalMatrix;
-  click('[data-action=check-bep20]');await new Promise(r=>setTimeout(r,30));assert.match(w.document.querySelector('main').textContent,/verified and credited/);
-  w.GWCloud.state.users[0].balance=11000000;click('[data-action=continue-bep20-package]');assert.ok(w.document.querySelector('[data-form=purchase]'));assert.equal(w.document.querySelector('[data-form=purchase] [name=amount]').value,'10');assert.equal(w.document.querySelector('[data-form=purchase] [name=txid]'),null);
+  click('[data-action=check-bep20]');await new Promise(r=>setTimeout(r,30));assert.match(w.document.querySelector('main').textContent,/package activated/);
+  w.GWCloud.state.users[0].balance=11000000;click('button[data-tab=products]');click('[data-action=buy-special]');assert.ok(w.document.querySelector('[data-form=purchase]'));assert.equal(w.document.querySelector('[data-form=purchase] [name=amount]').value,'10');assert.equal(w.document.querySelector('[data-form=purchase] [name=txid]'),null);
   w.document.querySelector('dialog[open]').close();
   w.Date.now=()=>1796857200000+1000;
   w.GWCloud.state.users[0].balance=20000000;
@@ -88,7 +88,7 @@ for(const mode of ['outside','inside','error','html-error','membership']){
   const bought=paymentCalls.find(row=>row.action==='buy');assert.equal(bought.packageId,'daily-15-v2');assert.equal(bought.expectedCost,15000000);assert.match(bought.id,/^BUY-/);
   w.GWCloud.state.users[0].deposited=20000000;click('button[data-tab=wallet]');click('[data-wallet=withdraw]');
   assert.equal(w.document.querySelector('[data-form=withdraw] [type=submit]').disabled,true);
-  assert.match(w.document.querySelector('main').textContent,/Activate a paid investment/);
+  assert.match(w.document.querySelector('main').textContent,/at least one active package/);
 
 
  }

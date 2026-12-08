@@ -1,3 +1,5 @@
+import '../investment-plans.js';
+import { prepareCommissions, writeActivation } from './investments.mjs';
 import { queueNotification } from './notifications.mjs';
 import { randomInt } from 'node:crypto';
 import { PublicError } from './telegram.mjs';
@@ -44,6 +46,7 @@ function publicOrder(order) {
   const { id, uid, amountDue, requestedAmount, address, expiresAtMs, createdAtMs, status, txHash = '', confirmations = 0 } = order;
   return { id, uid, amountDue, requestedAmount, address, expiresAtMs, createdAtMs, status, txHash, confirmations,
     chainId: CHAIN, token: TOKEN, minConfirmations: CONFIRMATIONS,
+    ...(order.plan?{plan:order.plan,contractId:order.contractId||'',delivery:'plan'}:{}),
     searchComplete: order.scanFinished === true,
     paymentUri: `ethereum:${TOKEN}@56/transfer?address=${address}&uint256=${BigInt(amountDue) * 1000000000000n}` };
 }
@@ -53,7 +56,7 @@ export async function loadOrder(db, uid, id, asAdmin = false) {
   if (!doc.exists || !asAdmin && doc.data().uid !== uid) throw new PublicError(404, 'Không tìm thấy đơn nạp của bạn.');
   return doc.data();
 }
-export async function createOrder({ db, rpc, stamp, uid, id, value, now = Date.now(), random = randomInt }) {
+export async function createOrder({ db, rpc, stamp, uid, id, value, packageId, now = Date.now(), random = randomInt }) {
   if (!operation(id)) throw new PublicError(400, 'Mã đơn nạp không hợp lệ.');
   const base = amount(value);
   const limits = (await db.doc('gcwSettings/payments').get()).data();
@@ -67,28 +70,35 @@ export async function createOrder({ db, rpc, stamp, uid, id, value, now = Date.n
     const salt = maxSalt > 0 ? random(1, maxSalt + 1) : 0, due = base + salt;
     const result = await db.runTransaction(async tx => {
       const orderRef = db.doc('gcwBep20Orders/' + id), pendingRef = db.doc('gcwBep20Pending/' + uid);
-      const [old, pointer, player, settings, control, payments, slot] = await Promise.all([
+      const [old, pointer, player, settings, control, payments, slot, investment] = await Promise.all([
         tx.get(orderRef), tx.get(pendingRef), tx.get(db.doc('gcwPlayers/' + uid)), tx.get(db.doc('gcwSettings/public')),
-        tx.get(db.doc('gcwSettings/control')), tx.get(db.doc('gcwSettings/payments')), tx.get(db.doc('gcwBep20Amounts/' + due))
+        tx.get(db.doc('gcwSettings/control')), tx.get(db.doc('gcwSettings/payments')), tx.get(db.doc('gcwBep20Amounts/' + due)), tx.get(db.doc('gcwInvestmentState/' + uid))
       ]);
       enabled(player.data(), control.data(), settings.data());
       if (old.exists) {
         const data = old.data();
-        if (data.uid !== uid || data.requestedAmount !== base) throw new PublicError(409, 'Mã thao tác đã dùng cho đơn khác.');
+        if (data.uid !== uid || data.requestedAmount !== base || (data.plan?.id||'') !== (packageId||'')) throw new PublicError(409, 'Mã thao tác đã dùng cho đơn khác.');
         return data;
       }
       if (pointer.exists && pointer.data().expiresAtMs > now) {
         const active = await tx.get(db.doc('gcwBep20Orders/' + pointer.data().id));
         if (active.exists && active.data().status === 'pending') return active.data();
       }
+      let plan;try{plan=globalThis.GWPlans.quote(packageId,settings.data(),now);}catch(error){throw new PublicError(400,error.message);}
+      if(plan.cost!==base)throw new PublicError(400,'Số tiền phải đúng giá gói đã chọn.');
+      if(control.data()?.packages===false)throw new PublicError(403,'Mua gói đang tạm dừng.');
+      const state=investment.data()||{uid,active:[]};
+      if(state.depositReservation)throw new PublicError(409,'Hãy kiểm tra đơn nạp cũ đến khi kết thúc trước khi tạo đơn mới.');
+      if(!Array.isArray(state.active)||state.active.length>=3)throw new PublicError(409,'Đã đủ 3 gói hoạt động hoặc tạm dừng.');
       const cfg = payments.data();
       if (!cfg || !address(cfg.addresses?.BSC)) throw new PublicError(503, 'Admin chưa cấu hình đúng ví USDT BEP20.');
       if (base < cfg.minDeposit || due > cfg.maxDeposit) throw new PublicError(400, 'Số tiền cần chuyển, gồm phần lẻ đối chiếu, vượt hạn mức nạp.');
       if (slot.exists && slot.data().expiresAtMs > now) return null;
       const data = { id, uid, requestedAmount: base, amountDue: due, address: cfg.addresses.BSC.toLowerCase(),
         token: TOKEN, chainId: CHAIN, startBlock, scanCursor: startBlock, createdAtMs: now, expiresAtMs: now + TTL,
-        status: 'pending', txHash: '', createdAt: stamp(), updatedAt: stamp() };
+        plan, delivery:'plan', status: 'pending', txHash: '', createdAt: stamp(), updatedAt: stamp() };
       tx.create(orderRef, data);
+      tx.set(db.doc('gcwInvestmentState/'+uid),{...state,depositReservation:{id,expiresAtMs:data.expiresAtMs},updatedAt:stamp()});
       tx.set(db.doc('gcwBep20Amounts/' + due), { id, expiresAtMs: data.expiresAtMs });
       tx.set(pendingRef, { id, expiresAtMs: data.expiresAtMs });
       return data;
@@ -137,28 +147,33 @@ export async function creditOrder({ db, stamp, uid, id, proof }) {
     enabled(p, control.data(), settings.data());
     if (order.status !== 'pending' || proof.amount !== order.amountDue || !hash(proof.txHash)) throw new PublicError(409, 'Đơn nạp không hợp lệ.');
     if (transfer.exists) throw new PublicError(409, 'Giao dịch này đã được ghi nhận. Không cộng lại.');
-    const amount = order.amountDue;
-    if (!wallet(p).every(Number.isSafeInteger) || !Number.isSafeInteger(p.balance + amount) || p.balance + amount > MAX || p.deposited + amount > MAX)
+    const amount = order.amountDue, direct=!!order.plan;
+    const investment=direct?await tx.get(db.doc('gcwInvestmentState/'+uid)):null;
+    const state=investment?.data()||{uid,active:[]};
+    if(direct&&(state.depositReservation?.id!==id||!Array.isArray(state.active)||state.active.length>=3))throw new PublicError(409,'Đơn chưa có suất kích hoạt hợp lệ. Cần admin kiểm tra.');
+    const uplines=direct?await prepareCommissions({db,tx,uid,p,cost:order.plan.cost}):[];
+    if (!wallet(p).every(Number.isSafeInteger) || !Number.isSafeInteger(p.balance + (direct?0:amount)) || p.balance + (direct?0:amount) > MAX || p.deposited + amount > MAX)
       throw new PublicError(409, 'Số dư vượt giới hạn. Cần admin kiểm tra.');
     const fundedRef = db.doc('gcwFunded/' + uid), funded = await tx.get(fundedRef);
     const first = p.deposited === 0;
     const statsRef = first && p.parent && !funded.exists ? db.doc('gcwTeamStats/' + p.parent) : null;
     const stats = statsRef ? await tx.get(statsRef) : null;
-    const date = stamp(), op = 'bep20-' + id, after = wallet(p); after[0] += amount; after[2] += amount;
+    const date = stamp(), op = 'bep20-' + id, after = wallet(p); if(!direct)after[0] += amount; after[2] += amount;
     const audit = (key, target, reason, before, next) => tx.create(db.doc('gcwAudit/' + key), {
       kind: 'bep20-verified', playerId: target, actor: 'server:bep20', reason, before, after: next, createdAt: date });
     tx.update(db.doc('gcwPlayers/' + uid), { balance: after[0], deposited: after[2], revision: p.revision + 1, lastAuditId: op, updatedAt: date });
-    tx.create(db.doc(`gcwPlayers/${uid}/ledger/${op}`), { uid, type: 'Deposit approved', source: 'bep20-verified', amount, held: 0, ref: id,
-      reason: 'USDT BEP20 verified on chain', createdAt: date });
+    tx.create(db.doc(`gcwPlayers/${uid}/ledger/${op}`), { uid, type: direct?'Deposit plan activated':'Deposit approved', source: 'bep20-verified', amount:direct?0:amount, paymentAmount:amount, held: 0, ref: id,
+      reason: direct?'Verified payment; package activated without wallet credit':'USDT BEP20 verified on chain', createdAt: date });
     audit(op, uid, 'Confirmed USDT BEP20 ' + proof.txHash, wallet(p), after);
     tx.create(transferRef, { uid, requestId: id, network: 'BSC', txid: proof.txHash, amount, block: proof.block,
       blockHash: proof.blockHash, logIndex: proof.logIndex, actor: 'server:bep20', createdAt: date });
     tx.create(db.doc('gcwRequests/' + id), { uid, kind: 'deposit', amount, network: 'BSC', address: order.address, txid: proof.txHash,
       paidTxid: proof.txHash, status: 'confirmed', reviewRequired: false, day: Math.floor((order.createdAtMs + 3600000) / 86400000),
-      note: 'Blockchain verified', actor: 'server:bep20', createdAt: date, updatedAt: date });
-    queueNotification(db, tx, 'deposit-' + id, { kind: 'deposit', uid, name: p.name, amount, requestId: id }, date);
-    const completed = { ...order, status: 'confirmed', txHash: proof.txHash, confirmations: proof.confirmations };
-    tx.update(orderRef, { status: 'confirmed', txHash: proof.txHash, confirmations: proof.confirmations, updatedAt: date });
+      ...(direct?{packageId:order.plan.id,contractId:'order-'+id,delivery:'plan'}:{}), note: 'Blockchain verified', actor: 'server:bep20', createdAt: date, updatedAt: date });
+    queueNotification(db, tx, 'deposit-' + id, { kind: 'deposit', uid, name: p.name, amount, requestId: id,...(direct?{planName:order.plan.name,contractId:'order-'+id}:{}) }, date);
+    const completed = { ...order,...(direct?{contractId:'order-'+id}:{}), status: 'confirmed', txHash: proof.txHash, confirmations: proof.confirmations };
+    tx.update(orderRef, { ...(direct?{contractId:'order-'+id}:{}), status: 'confirmed', txHash: proof.txHash, confirmations: proof.confirmations, updatedAt: date });
+    if(direct)writeActivation({db,tx,uid,id,p,s:state,plan:order.plan,date,uplines,funding:'deposit'});
     if (statsRef) {
       tx.create(fundedRef, { uid, parent: p.parent, createdAt: date });
       tx.set(statsRef, { fundedCount: (stats.data()?.fundedCount || 0) + 1, updatedAt: date });
@@ -170,6 +185,7 @@ export async function creditOrder({ db, stamp, uid, id, proof }) {
 export async function checkOrder({ db, rpc, stamp, uid, id, txHash = '', now = Date.now(), asAdmin = false }) {
   const order = await loadOrder(db, uid, id, asAdmin);
   if (order.status === 'confirmed') return publicOrder(order);
+  if (order.status === 'expired')return {...publicOrder(order),expired:true};
   let hashes = txHash ? [txHash] : [];
   if (!txHash && order.scanFinished) return { ...publicOrder(order), expired: now > order.expiresAtMs };
   if (!txHash) {
@@ -189,8 +205,11 @@ export async function checkOrder({ db, rpc, stamp, uid, id, txHash = '', now = D
         const finished = !!lastBlock && Number(qty(lastBlock.timestamp)) * 1000 >= order.expiresAtMs;
         order.scanFinished = finished;
         await db.runTransaction(async tx => {
-        const ref = db.doc('gcwBep20Orders/' + id), saved = await tx.get(ref);
-        if (saved.exists && saved.data().status === 'pending') tx.update(ref, { scanCursor: Math.max(saved.data().scanCursor || 0, to), scanFinished: finished, updatedAt: stamp() });
+        const ref = db.doc('gcwBep20Orders/' + id), saved = await tx.get(ref),stateRef=db.doc('gcwInvestmentState/'+order.uid),state=finished&&order.plan?await tx.get(stateRef):null;
+        if (saved.exists && saved.data().status === 'pending') {
+          tx.update(ref, { scanCursor: Math.max(saved.data().scanCursor || 0, to), scanFinished: finished,...(finished&&order.plan?{status:'expired'}:{}), updatedAt: stamp() });
+          if(finished&&order.plan&&state?.data()?.depositReservation?.id===id)tx.update(stateRef,{depositReservation:null,updatedAt:stamp()});
+        }
         });
       }
     }

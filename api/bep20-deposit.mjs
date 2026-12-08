@@ -38,7 +38,7 @@ export function makeHandler({ getServices = async () => (await import('../server
         tx.set(ref, { lastAt: now });
       });
       const rpc = getRPC();
-      if (body.action === 'create') return json(await createOrder({ ...backend, rpc, uid: identity.uid, id: body.id, value: body.amount }));
+      if (body.action === 'create') return json(await createOrder({ ...backend, rpc, uid: identity.uid, id: body.id, value: body.amount, packageId:body.packageId }));
       const admin = await backend.db.doc('gcwAdmins/' + identity.uid).get();
       const result = await checkOrder({ ...backend, rpc, uid: identity.uid, id: body.id, txHash: body.txHash || '', asAdmin: admin.data()?.enabled === true });
       if (result.status === 'confirmed') await deliverNotification(backend, 'deposit-' + result.id);
