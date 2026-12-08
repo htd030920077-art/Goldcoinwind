@@ -45,7 +45,7 @@ service cloud.firestore {
     function giftBatchAllowed(uid, code, g) {
       let batch = g.get('batchId', '');
       let claim = /databases/$(database)/documents/gcwPlayers/$(uid)/giftBatches/$(batch);
-      return batch == '' || batch.matches('[a-f0-9-]{36}') && !exists(claim)
+      return batch.matches('[a-f0-9-]{36}') && !exists(claim)
         && getAfter(claim).data == {'uid': uid, 'batchId': batch, 'code': code, 'createdAt': request.time};
     }
     function giftCredit(uid, code) {
@@ -92,7 +92,19 @@ service cloud.firestore {
           && request.resource.data.enabled is bool && resource.data.consumedBy == ''
         || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['consumedBy','usedAt'])
           && giftCredit(request.auth.uid, code);
-      allow delete: if false;
+      allow delete: if admin()
+        && getAfter(/databases/$(database)/documents/gcwGiftcodeArchive/$(code)).data.original == resource.data
+        && getAfter(/databases/$(database)/documents/gcwGiftcodeArchive/$(code)).data.deletedAt == request.time;
+    }
+    match /gcwGiftcodeArchive/{code} {
+      allow read: if admin();
+      allow create: if admin()
+        && request.resource.data.keys().hasOnly(['code','original','deletedAt','deletedBy'])
+        && request.resource.data.code == code && request.resource.data.deletedBy == request.auth.uid
+        && request.resource.data.deletedAt == request.time
+        && request.resource.data.original == get(/databases/$(database)/documents/gcwGiftcodes/$(code)).data
+        && !existsAfter(/databases/$(database)/documents/gcwGiftcodes/$(code));
+      allow update, delete: if false;
     }
     function appOpen() {
       return (!exists(/databases/$(database)/documents/gcwSettings/control)

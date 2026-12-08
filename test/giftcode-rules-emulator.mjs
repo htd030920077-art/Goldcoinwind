@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
+import {migrateGiftcodeBatches} from '../server/giftcode-migration.mjs';
 const require=createRequire(import.meta.url),{initializeApp,deleteApp}=require('firebase-admin/app'),{getFirestore,Timestamp}=require('firebase-admin/firestore');
 const host=process.env.FIRESTORE_EMULATOR_HOST;if(!/^127\.0\.0\.1:\d+$/.test(host||''))throw Error('Local emulator required');
 const project='demo-gcw-gift-tests',app=initializeApp({projectId:project},'gift-rules'),db=getFirestore(app),prefix=`projects/${project}/databases/(default)/documents/`;
@@ -35,10 +36,24 @@ test('Firestore enforces one code per account per batch, including atomic races 
  r=await commit('member',[{update:{name:prefix+`gcwPlayers/member/giftBatches/${batchB}`,fields:fields({uid:'member',batchId:batchB,code:'BATCH-A3'})},updateTransforms:time(['createdAt'])}]);assert.equal(r.ok,false);
  r=await commit('member',[{delete:prefix+`gcwPlayers/member/giftBatches/${batchA}`}]);assert.equal(r.ok,false);
  const race=await Promise.all(['RACE-ONE','RACE-TWO'].map(code=>redeem('race',code)));assert.equal(race.filter(x=>x.ok).length,1,JSON.stringify(race));assert.equal((await db.doc('gcwPlayers/race').get()).data().balance,1000000);
- await code('LEGACY-ONE','');assert.equal((await redeem('legacy','LEGACY-ONE')).ok,true);
+ await code('LEGACY-ONE','');assert.equal((await redeem('legacy','LEGACY-ONE')).ok,false);
+ // Recover the original legacy wave and its historical recipient without changing balances.
+ await code('LEGACY-USED','');await db.doc('gcwGiftcodes/LEGACY-USED').update({consumedBy:'legacy',usedAt:Timestamp.now()});
+ await db.doc('gcwAudit/old-wave').set({kind:'giftcode-create',codes:['LEGACY-ONE','LEGACY-USED']});
+ const migration=await migrateGiftcodeBatches({db,stamp:()=>Timestamp.now()});assert.ok(migration.updated>=2);assert.ok(migration.claims>=1);
+ assert.equal((await redeem('legacy','LEGACY-ONE')).ok,false);assert.equal((await redeem('other','LEGACY-ONE')).ok,true);
+ const walletBefore=(await db.doc('gcwPlayers/legacy').get()).data().balance;const replay=await migrateGiftcodeBatches({db,stamp:()=>Timestamp.now()});assert.equal(replay.updated,0);assert.equal(replay.claims,0);assert.equal((await db.doc('gcwPlayers/legacy').get()).data().balance,walletBefore);
  // Admin creation requires batch metadata, and a consumed code cannot be reassigned.
  await db.doc('gcwAdmins/admin').set({enabled:true});
  const newCode={update:{name:prefix+'gcwGiftcodes/ADMIN-NEW',fields:{...fields({batchId:batchA,amount:1000000,consumedBy:'',actor:'admin'}),enabled:{booleanValue:true},expiresAt:{timestampValue:new Date(Date.now()+3600000).toISOString()}}},updateTransforms:time(['createdAt'])};
  assert.equal((await commit('admin',[newCode])).ok,true);delete newCode.update.fields.batchId;newCode.update.name=prefix+'gcwGiftcodes/NO-BATCH';assert.equal((await commit('admin',[newCode])).ok,false);
+ assert.equal((await commit('member',[{delete:prefix+'gcwGiftcodes/BATCH-A3'}])).ok,false);assert.equal((await commit('admin',[{delete:prefix+'gcwGiftcodes/BATCH-A3'}])).ok,false);
+ const original=await (await fetch(`http://${host}/v1/projects/${project}/databases/(default)/documents/gcwGiftcodes/BATCH-A3`,{headers:{Authorization:'Bearer '+jwt('admin')}})).json();
+ const archive={update:{name:prefix+'gcwGiftcodeArchive/BATCH-A3',fields:{...fields({code:'BATCH-A3',deletedBy:'admin'}),original:{mapValue:{fields:original.fields}}}},updateTransforms:time(['deletedAt'])};
+ assert.equal((await commit('admin',[archive,{delete:prefix+'gcwGiftcodes/BATCH-A3'}])).ok,true);
+ assert.equal((await db.doc('gcwGiftcodeArchive/BATCH-A3').get()).data().original.amount,1000000);
+ assert.equal((await commit('admin',[{delete:prefix+'gcwGiftcodeArchive/BATCH-A3'}])).ok,false);
+ const bulk=Array.from({length:100},(_,i)=>({update:{name:prefix+'gcwGiftcodes/BULK-'+String(i).padStart(3,'0'),fields:{...newCode.update.fields,batchId:{stringValue:batchB}}},updateTransforms:time(['createdAt'])}));assert.equal((await commit('admin',bulk)).ok,true);
+ const cleanup=[];for(let i=0;i<4;i++){const id='BULK-'+String(i).padStart(3,'0');const original=await (await fetch(`http://${host}/v1/projects/${project}/databases/(default)/documents/gcwGiftcodes/${id}`,{headers:{Authorization:'Bearer '+jwt('admin')}})).json();cleanup.push({update:{name:prefix+'gcwGiftcodeArchive/'+id,fields:{...fields({code:id,deletedBy:'admin'}),original:{mapValue:{fields:original.fields}}}},updateTransforms:time(['deletedAt'])},{delete:prefix+'gcwGiftcodes/'+id});}const cleared=await commit('admin',cleanup);assert.equal(cleared.ok,true,JSON.stringify(cleared));
  }finally{await deleteApp(app);}
 });

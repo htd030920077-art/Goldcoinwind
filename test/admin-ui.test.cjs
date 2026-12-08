@@ -32,6 +32,7 @@ test('admin finds a Telegram user by numeric ID, credits only after acknowledgem
         control: { mode: 'open' }, publicRevision: 1, payments: w.GWSparkPayments.DEFAULT,
         settings: () => structuredClone(w.GW_INITIAL),
         async lookup(uid) { calls.push({ type: 'lookup', uid }); assert.equal(uid, member.id); return member; },
+        async clearCodes(){calls.push({type:'clearCodes'});return 305;},
         async adminCredit(uid, input, revision, operation) { calls.push({ type: 'credit', uid, input, revision, operation }); }
       };
     }
@@ -64,6 +65,11 @@ test('admin finds a Telegram user by numeric ID, credits only after acknowledgem
   assert.equal(copied, 'https://t.me/GoldCoinWin_bot?startapp=ref_GCWtg-12345');
   click('#navigation [data-id=telegram]'); click('[data-action=check-telegram]'); await tick();
   assert.match(w.document.querySelector('#main').textContent, /Telegram và Firebase đang sẵn sàng/);
+  click('#navigation [data-id=codes]');click('[data-action=clear-codes]');
+  assert.equal(calls.filter(row=>row.type==='clearCodes').length,0);
+  const clear=w.document.querySelector('[data-form=clear-codes]');assert.ok(clear);clear.elements.confirmation.value='không';
+  clear.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await tick();assert.equal(calls.filter(row=>row.type==='clearCodes').length,0);
+  clear.elements.confirmation.value='XÓA TẤT CẢ';clear.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await tick();assert.equal(calls.filter(row=>row.type==='clearCodes').length,1);
   assert.deepEqual(errors, []);
   w.close();
 });
