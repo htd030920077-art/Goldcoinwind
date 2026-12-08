@@ -42,6 +42,12 @@ service cloud.firestore {
         && (!exists(/databases/$(database)/documents/gcwSettings/public)
           || get(/databases/$(database)/documents/gcwSettings/public).data.config.maintenance == false);
     }
+    function giftBatchAllowed(uid, code, g) {
+      let batch = g.get('batchId', '');
+      let claim = /databases/$(database)/documents/gcwPlayers/$(uid)/giftBatches/$(batch);
+      return batch == '' || batch.matches('[a-f0-9-]{36}') && !exists(claim)
+        && getAfter(claim).data == {'uid': uid, 'batchId': batch, 'code': code, 'createdAt': request.time};
+    }
     function giftCredit(uid, code) {
       let g = get(/databases/$(database)/documents/gcwGiftcodes/$(code)).data;
       let after = getAfter(/databases/$(database)/documents/gcwGiftcodes/$(code)).data;
@@ -50,6 +56,7 @@ service cloud.firestore {
       let ledger = getAfter(/databases/$(database)/documents/gcwPlayers/$(uid)/ledger/$('gift-' + code)).data;
       return signed() && uid == request.auth.uid && operational('giftcodes') && p.blocked == false
         && g.enabled == true && g.consumedBy == '' && g.expiresAt > request.time
+        && giftBatchAllowed(uid, code, g)
         && after.consumedBy == uid && after.usedAt == request.time
         && next.diff(p).affectedKeys().hasOnly(['balance','revision','lastAuditId','updatedAt'])
         && money(next.balance) && next.balance == p.balance + g.amount
@@ -75,7 +82,8 @@ service cloud.firestore {
       allow get: if signed();
       allow list: if admin();
       allow create: if admin() && code.matches('[A-Z0-9-]{6,40}')
-        && request.resource.data.keys().hasOnly(['amount','enabled','consumedBy','createdAt','expiresAt','actor'])
+        && request.resource.data.keys().hasOnly(['batchId','amount','enabled','consumedBy','createdAt','expiresAt','actor'])
+        && request.resource.data.batchId is string && request.resource.data.batchId.matches('[a-f0-9-]{36}')
         && money(request.resource.data.amount) && request.resource.data.amount > 0
         && request.resource.data.enabled == true && request.resource.data.consumedBy == ''
         && request.resource.data.actor == request.auth.uid && request.resource.data.createdAt == request.time
@@ -408,6 +416,13 @@ service cloud.firestore {
       }
       match /commissions/{id} { allow read: if admin() || signed() && request.auth.uid == uid; allow create: if admin(); allow update, delete: if false; }
       match /taskClaims/{id} { allow read: if admin() || signed() && request.auth.uid == uid; allow create: if fundedTask(uid,id); allow update, delete: if false; }
+      match /giftBatches/{batchId} {
+        allow read: if admin() || signed() && request.auth.uid == uid;
+        allow create: if signed() && request.auth.uid == uid
+          && get(/databases/$(database)/documents/gcwGiftcodes/$(request.resource.data.code)).data.batchId == batchId
+          && giftCredit(uid, request.resource.data.code);
+        allow update, delete: if false;
+      }
       match /ledger/{id} {
         allow read: if admin() || signed() && request.auth.uid == uid;
         allow create: if admin() && request.resource.data.uid == uid && request.resource.data.createdAt == request.time
