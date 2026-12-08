@@ -28,6 +28,20 @@
     "api/telegram-membership.mjs": {
       "includeFiles": "server/**",
       "maxDuration": 30
+    },
+    "api/withdrawals.mjs": {
+      "includeFiles": "server/**",
+      "maxDuration": 30
+    },
+    "api/payment-worker.mjs": {
+      "includeFiles": "server/**",
+      "maxDuration": 60,
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "gcw-payment-processing"
+        }
+      ]
     }
   }
 }
