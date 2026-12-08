@@ -199,3 +199,17 @@ Thẻ gói sở hữu hiển thị lịch từ hợp đồng đã chốt: ngày 
 Màn rút theo dõi hạn mức ngày trực tiếp, giải thích điều kiện gói đang hoạt động, số dư khả dụng, tiền đang giữ và hạn mức còn lại. Tiền giữ không bị trừ lần thứ hai khỏi số dư khả dụng. Một yêu cầu đang chờ duyệt chỉ là thông tin, không chặn yêu cầu khác nếu còn đủ điều kiện. Giao dịch máy chủ và Firestore rules vẫn quyết định kết quả cuối cùng.
 
 Tra cứu TXID trong Ví → Nạp chỉ tìm bill của tài khoản đã xác thực, kể cả bill đã ẩn. Có thể nhập thêm mã bill. Các bước gồm tìm giao dịch, khớp bill và ghi nhận gói/khoản nạp; chưa đủ xác nhận không được báo thành công. Tra cứu dùng lại kiểm chứng USDT BEP20 và transaction chống xử lý trùng hiện có; không chấp nhận TXID làm bằng chứng tự thân. Bill đã đóng và giải phóng suất cần admin đối soát, không tự mở lại. Không có quét nền cho tra cứu; bấm tra cứu lại để cập nhật xác nhận. Không đổi Firestore rules cho ba tính năng này.
+
+
+## Giftcode theo đợt tạo
+
+Mỗi lần bấm tạo giftcode (mã tự đặt hoặc 1–100 mã ngẫu nhiên) dùng một `batchId` UUID từ mã thao tác admin. Gửi lại cùng thao tác trả về cùng danh sách, không tạo đợt mới. Trang admin hiển thị mã đợt bên cạnh từng giftcode.
+
+Mỗi mã vẫn chỉ dùng một lần trên toàn hệ thống. Với các đợt mới, mỗi tài khoản chỉ được nhận một mã trong đợt đó; đợt khác được nhận tiếp. Transaction đọc và tạo dấu nhận tại `gcwPlayers/{uid}/giftBatches/{batchId}` cùng lúc khóa mã, cộng thưởng và ghi ledger. Firestore rules bắt buộc dấu nhận đúng tài khoản/đợt/mã, không cho sửa hoặc xóa dấu; hai thiết bị không thể nhận hai mã cùng đợt. Mã lỗi/hết hạn/tắt không chiếm lượt. Nhập lại chính mã đã nhận không cộng thêm tiền.
+
+Mã cũ chưa có `batchId` giữ nguyên điều kiện cũ, không tự gom hoặc thay đổi lịch sử nhận thưởng. Không đổi số tiền thưởng, hoa hồng hay điều kiện rút. Phải xuất bản đúng `firestore.rules` của bản cập nhật trước khi sử dụng tạo mã theo đợt; không gắn xuất bản quy tắc vào các build thường xuyên.
+
+Kiểm thử quy tắc cô lập:
+```sh
+FIRESTORE_EMULATOR_HOST=127.0.0.1:14987 node --test test/giftcode-rules-emulator.mjs
+```
