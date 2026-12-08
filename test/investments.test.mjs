@@ -113,3 +113,10 @@ test('failed purchases cannot pay commissions; suspended, missing and cyclic upl
  await assert.rejects(buyPlan({...f,packageId:policy.SMALL,expectedCost:8*SCALE}));assert.equal(f.rows.has('gcwPurchaseCommissions/'+id),false);
  await buyPlan({...f,packageId:policy.SMALL,expectedCost:7*SCALE});assert.equal(f.rows.get('gcwPlayers/f1').balance,0);assert.equal(f.rows.get('gcwPlayers/member').balance,93*SCALE);
 });
+
+test('wallet purchases preserve a pending deposit reservation and cannot oversell its slot',async()=>{
+ const f=fixture();f.rows.set('gcwInvestmentState/member',{uid:'member',active:['old'],depositReservation:{id:'pending-deposit',expiresAtMs:now+1800000}});
+ await buyPlan({...f,packageId:policy.SMALL,expectedCost:7*SCALE});
+ assert.equal(f.rows.get('gcwInvestmentState/member').depositReservation.id,'pending-deposit');
+ await assert.rejects(buyPlan({...f,id:second,packageId:policy.SMALL,expectedCost:7*SCALE}),/maximum 3/);
+});

@@ -11,7 +11,7 @@ function fixture() {
  const rows = new Map(Object.entries({
   'gcwPlayers/member':profile('f1'),'gcwPlayers/other':profile(''),
   'gcwPlayers/f1':profile('f2'),'gcwPlayers/f2':profile('f3'),'gcwPlayers/f3':profile(''),
-  'gcwSettings/public':{config:{autoBep20Enabled:true}},'gcwSettings/control':{mode:'open'},
+  'gcwSettings/public':{config:{autoBep20Enabled:true,specialEnabled:true}},'gcwSettings/control':{mode:'open'},
   'gcwSettings/payments':{minDeposit:3000000,maxDeposit:3000000000,addresses:{BSC:destination}}
  }));
  let queue = Promise.resolve();
@@ -42,11 +42,11 @@ test('exact payment verification rejects wrong chain, asset, recipient, amount, 
 });
 test('invoice reserves a unique exact amount, attaches only to authenticated member, and never credits on creation',async()=>{
  const f=fixture();f.setHead('0x64');
- const [a,b]=await Promise.all([createOrder({...f,uid:'member',id,value:'5',now,random:()=>123}),createOrder({...f,uid:'member',id,value:'5',now,random:()=>123})]);
- assert.equal(a.id,b.id);assert.equal(a.amountDue,5000123);assert.equal(a.paymentUri.includes('5000123000000000000'),true);
+ const [a,b]=await Promise.all([createOrder({...f,uid:'member',id,value:'10',packageId:'special-dec5-2026',now,random:()=>123}),createOrder({...f,uid:'member',id,value:'10',packageId:'special-dec5-2026',now,random:()=>123})]);
+ assert.equal(a.id,b.id);assert.equal(a.amountDue,10000123);assert.equal(a.paymentUri.includes('10000123000000000000'),true);
  assert.equal(f.rows.get('gcwPlayers/member').balance,0);
- let salt=122;const other=await createOrder({...f,uid:'other',id:otherID,value:'5',now,random:()=>++salt});
- assert.equal(other.amountDue,5000124);assert.equal(f.rows.get('gcwPlayers/other').balance,0);
+ let salt=122;const other=await createOrder({...f,uid:'other',id:otherID,value:'10',packageId:'special-dec5-2026',now,random:()=>++salt});
+ assert.equal(other.amountDue,10000124);assert.equal(f.rows.get('gcwPlayers/other').balance,0);
  await assert.rejects(createOrder({...f,uid:'other',id,value:'6',now,random:()=>125}));
 });
 test('confirmed transfer credits the full received amount once, records receipt, without paying deposit commissions',async()=>{
@@ -75,16 +75,47 @@ test('HTTP authenticates revoked-aware Firebase tokens, ignores spoofed UID and 
  const handler=makeHandler({getServices:async()=>({...f,auth:{async verifyIdToken(token,revoked){checks++;assert.equal(revoked,true);return{uid:'member'};}}}),getRPC:()=>f.rpc});
  const req=(body,auth=true)=>handler.fetch(new Request('https://test/api/bep20-deposit',{method:'POST',headers:{'Content-Type':'application/json',...(auth?{Authorization:'Bearer '+'x'.repeat(30)}:{})},body:JSON.stringify(body)}));
  assert.equal((await req({action:'create'},false)).status,401);assert.equal(checks,0);
- const created=await req({action:'create',id,amount:'5',uid:'other',proof:{pending:false}});assert.equal(created.status,200);assert.equal((await created.json()).uid,'member');
+ const created=await req({action:'create',id,amount:'10',packageId:'special-dec5-2026',uid:'other',proof:{pending:false}});assert.equal(created.status,200);assert.equal((await created.json()).uid,'member');
  assert.equal((await req({action:'credit',proof:{pending:false}})).status,400);
  assert.equal((await req({action:'check',id})).status,429);
  assert.equal(f.rows.get('gcwPlayers/member').balance,0);
 });
 
 test('the configured maximum can use an exact amount and an expired completed scan stops repeated log queries',async()=>{
- const f=fixture();f.setHead('0x64');const top=await createOrder({...f,uid:'member',id,value:'3000',now});assert.equal(top.amountDue,3000000000);
+ const f=fixture();f.setHead('0x64');f.rows.get('gcwSettings/public').packages=[{id:'top',name:'Top',cost:3000000000,enabled:true}];const top=await createOrder({...f,uid:'member',id,value:'3000',packageId:'top',now:globalThis.GWPlans.OPEN_AT+1});assert.equal(top.amountDue,3000000000);
  const g=fixture();g.rows.set('gcwBep20Orders/'+id,g.order);g.setCanonical({hash:blockHash,timestamp:'0x'+BigInt((now+1801000)/1000).toString(16)});
  let logs=0;const rpc=async(m,p)=>{if(m==='eth_getLogs'){logs++;return [];}return g.rpc(m,p);};
  const first=await checkOrder({...g,rpc,uid:'member',id,now:now+1802000});assert.equal(first.expired,true);assert.equal(first.searchComplete,true);
  await checkOrder({...g,rpc,uid:'member',id,now:now+1802000});assert.equal(logs,1);assert.equal(g.rows.get('gcwPlayers/member').balance,0);
+});
+
+test('verified package payments activate once, never increase cash balance, and pay purchase commissions once',async()=>{
+ const f=fixture(),createdAt=globalThis.GWPlans.OPEN_AT+1000,activatedAt=createdAt+60000;f.rows.get('gcwPlayers/member').balance=2000000;
+ const invoice=await createOrder({...f,uid:'member',id,value:'7',packageId:'daily-7-v1',now:createdAt,random:()=>123});
+ assert.equal(f.rows.has('gcwContracts/order-'+id),false);assert.equal(f.rows.get('gcwInvestmentState/member').active.length,0);
+ assert.equal(f.rows.get('gcwInvestmentState/member').depositReservation.id,id);
+ const proof={pending:false,amount:invoice.amountDue,txHash,block:101,blockHash,logIndex:2,confirmations:12};
+ const pending=await creditOrder({...f,uid:'member',id,proof:{pending:true,confirmations:2}});assert.equal(pending.pending,true);assert.equal(f.rows.has('gcwContracts/order-'+id),false);
+ const [a,b]=await Promise.all([creditOrder({...f,stamp:()=>activatedAt,uid:'member',id,proof}),creditOrder({...f,stamp:()=>activatedAt,uid:'member',id,proof})]);
+ assert.equal(a.status,'confirmed');assert.equal(b.status,'confirmed');assert.equal(f.rows.get('gcwPlayers/member').balance,2000000);
+ assert.equal(f.rows.get('gcwPlayers/member').deposited,7000123);
+ const contract=f.rows.get('gcwContracts/order-'+id);assert.equal(contract.packageId,'daily-7-v1');assert.equal(contract.periodAmount,420000);assert.equal(contract.periods,50);assert.equal(contract.startAt,activatedAt);assert.equal(contract.funding,'deposit');
+ assert.deepEqual(f.rows.get('gcwInvestmentState/member').active,['order-'+id]);assert.equal(f.rows.get('gcwInvestmentState/member').depositReservation,null);
+ assert.equal(f.rows.get('gcwPlayers/f1').balance,700000);assert.equal(f.rows.get('gcwPlayers/f2').balance,210000);assert.equal(f.rows.get('gcwPlayers/f3').balance,140000);
+ assert.equal(f.rows.get('gcwPlayers/member/ledger/bep20-'+id).amount,0);assert.equal(f.rows.get('gcwNotificationOutbox/deposit-'+id).planName,contract.name);
+});
+test('new invoices reject arbitrary cash amounts, mismatched tiers, changed idempotent details and full slots',async()=>{
+ const now=globalThis.GWPlans.OPEN_AT+1;
+ for(const args of [{value:'7'},{value:'8',packageId:'daily-7-v1'},{value:'7',packageId:'missing'}]){
+  const f=fixture();await assert.rejects(createOrder({...f,uid:'member',id,now,...args}));assert.equal(f.rows.has('gcwBep20Orders/'+id),false);assert.equal(f.rows.has('gcwInvestmentState/member'),false);
+ }
+ const f=fixture();f.rows.set('gcwInvestmentState/member',{uid:'member',active:['one','two','three']});await assert.rejects(createOrder({...f,uid:'member',id,now,value:'7',packageId:'daily-7-v1'}));
+});
+test('slot reservations survive expiry until the chain is fully scanned, then release without giving a package or cash',async()=>{
+ const f=fixture(),now=globalThis.GWPlans.OPEN_AT+1000;
+ await createOrder({...f,uid:'member',id,value:'7',packageId:'daily-7-v1',now,random:()=>123});
+ await assert.rejects(createOrder({...f,uid:'member',id:otherID,value:'7',packageId:'daily-7-v1',now:now+1800001,random:()=>124}),/kiểm tra đơn nạp cũ/);
+ f.setCanonical({hash:blockHash,timestamp:'0x'+BigInt((now+1801000)/1000).toString(16)});
+ f.setHead('0x80');const rpc=async(m,p)=>m==='eth_getLogs'?[]:f.rpc(m,p);
+ await checkOrder({...f,rpc,uid:'member',id,now:now+1802000});assert.equal(f.rows.get('gcwInvestmentState/member').depositReservation,null);assert.equal(f.rows.get('gcwBep20Orders/'+id).status,'expired');assert.equal(f.rows.has('gcwContracts/order-'+id),false);assert.equal(f.rows.get('gcwPlayers/member').balance,0);
 });

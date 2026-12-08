@@ -27,7 +27,7 @@ async function request(body){
  }catch(e){if(e.name==='AbortError')e=Error('Kết nối quá lâu. Chưa xác nhận nạp; hãy kiểm tra lại.');e.gcwBep20=true;throw e;}
  finally{store.working=false;}
 }
-store.create=(amount,id)=>request({action:'create',amount,id});
+store.create=(amount,id,packageId)=>request({action:'create',amount,id,packageId});
 store.check=(id,txHash='')=>request({action:'check',id,txHash});
 store.health=async()=>{const r=await fetch(endpoint(),{cache:'no-store',signal:AbortSignal.timeout(20000)});const data=await r.json();if(!r.ok||data.ready!==true)throw Error('Backend BEP20 chưa sẵn sàng.');return data;};
 store.restore=async()=>{let id;try{id=localStorage.getItem(key());}catch{}if(/^BEP-[a-f0-9-]{36}$/.test(id||''))return store.check(id);};

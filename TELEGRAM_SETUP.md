@@ -164,3 +164,23 @@ Máy chủ dùng `getChatMember` với ID đã xác minh bằng chữ ký Telegr
 Trạng thái `member`, `administrator`, `creator`, hoặc `restricted` có `is_member=true` được chấp nhận. `left`, `kicked`, yêu cầu tham gia đang chờ hoặc trạng thái không xác định bị chặn. `gcwTelegramMembership/{uid}` lưu lần kiểm tra, từng tham gia, lần phát hiện rời/tham gia lại. Việc phát hiện rời dựa trên lần kiểm tra mới; không có lịch quét nền toàn bộ thành viên. Nếu đã từng được xác nhận tham gia rồi rời nhóm, popup yêu cầu tham gia lại. Dữ liệu ví/hợp đồng không bị xóa khi rời nhóm.
 
 Backend ghi marker hoa hồng và kiểm tra nhóm bằng Firebase Admin. Không thay đổi Firestore rules cho bản này; quyền đọc/ghi trực tiếp Firestore vẫn theo quy tắc hiện tại. Membership gate chặn đăng nhập mới, giao diện Mini App và các API nêu trên; không phải biện pháp thu hồi tức thì mọi Firebase ID token đã cấp trước đó.
+
+
+## Nạp theo mốc gói và quyền rút theo gói đang hoạt động
+
+Đơn nạp mới phải chọn `packageId` từ danh mục, gồm gói 7, 15 và các mức hiện có (gói đặc biệt theo thời gian mở bán). Server kiểm tra giá, tình trạng và ngày mở bán; giữ nguyên mốc 10/12 cho các gói thường. Không chấp nhận số nạp tùy ý. Giá/lịch trả được chốt vào đơn nạp để không thay đổi quyền lợi của đơn đã tạo khi danh mục được chỉnh sau đó.
+
+Sau khi USDT BEP20 đủ xác nhận, một transaction duy nhất ghi TXID, biên nhận, hợp đồng, gói sở hữu, thống kê tiền đã thanh toán và hoa hồng mua gói 10/3/2. Số dư khả dụng của người mua giữ nguyên. Lịch kỳ đầu tính từ lúc kích hoạt đã xác minh. Phần lẻ đối chiếu vẫn hiển thị trước khi chuyển; chỉ cấp gói có giá niêm yết, không cộng số tiền chuyển vào ví. Bot thông báo rõ đã kích hoạt gói thay vì báo cộng tiền vào số dư. Đơn cũ không có snapshot gói vẫn được xử lý theo điều kiện cộng ví cũ; không đổi nghĩa giao dịch đang chờ trước bản cập nhật.
+
+Mỗi đơn gói đang chờ giữ một suất bằng `gcwInvestmentState.depositReservation`, chưa cấp hợp đồng/gói sở hữu. Các đường mua bằng số dư, duyệt đơn cũ và cấp gói tặng đều tính suất giữ này trong giới hạn 3 gói. Đơn hết hạn chỉ giải phóng suất sau khi quét blockchain đủ qua hạn thanh toán và không tìm thấy khoản chuyển hợp lệ. Mở lại Ví → Nạp và kiểm tra đơn cũ để tiếp tục quét; chưa có quét nền khi mọi người đóng app.
+
+Quyền rút không còn yêu cầu đã nạp hoặc đã mua gói trả phí. Cần một hợp đồng đúng chủ tài khoản, nằm trong state.active, status active, còn kỳ trả và chưa hết thời hạn. Gói thưởng mời 25 bạn bè sau khi được kích hoạt đủ điều kiện như các gói khác. Chỉ có quà chưa kích hoạt, gói paused/completed/revoked, hoặc chỉ có lịch sử mua gói thì chưa đủ điều kiện. Số dư và hạn mức rút, rà soát ví trùng vẫn áp dụng.
+
+Yêu cầu rút chứa `activeContractId`; Firestore kiểm tra đúng hợp đồng này để tránh vượt giới hạn số lần đọc. Bản `firestore.rules` mới là bắt buộc. Các thao tác giữ tiền, ngày rút và yêu cầu phải ghi trong cùng transaction; quy tắc đối chiếu các bản ghi và chặn tạo yêu cầu nạp ví theo client cũ. Kiểm thử emulator bao gồm rút bằng gói thưởng không nạp tiền, trạng thái không hợp lệ, giả mạo số dư/ngày rút, rút trùng và điều kiện rà soát ví trùng.
+
+Xuất bản quy tắc là bước production riêng sau khi duyệt thay đổi, không tự xuất bản trong mỗi Vercel build. Chỉ merge/triển khai bản này cùng với việc xuất bản đúng `firestore.rules` trong PR; chưa đổi quy tắc production chỉ bằng việc tạo PR.
+
+Kiểm thử cô lập (không dùng dự án thật): chạy Firestore Emulator với `firestore.rules` và project demo-goldcoinwind-tests, rồi:
+```sh
+FIRESTORE_EMULATOR_HOST=127.0.0.1:14985 node --test test/withdraw-rules-emulator.mjs test/bep20-emulator.mjs
+```
