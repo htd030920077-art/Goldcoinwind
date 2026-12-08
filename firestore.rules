@@ -82,7 +82,6 @@ service cloud.firestore {
       allow get: if signed();
       allow list: if admin();
       allow create: if admin() && code.matches('[A-Z0-9-]{6,40}')
-        && !exists(/databases/$(database)/documents/gcwGiftcodeArchive/$(code))
         && request.resource.data.keys().hasOnly(['batchId','amount','enabled','consumedBy','createdAt','expiresAt','actor'])
         && request.resource.data.batchId is string && request.resource.data.batchId.matches('[a-f0-9-]{36}')
         && money(request.resource.data.amount) && request.resource.data.amount > 0

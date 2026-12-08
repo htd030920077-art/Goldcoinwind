@@ -3,7 +3,7 @@
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
-const expected='b1e4be58a0c5a02d0759fd038b851ad7df626c90caf3f8397aceefcbc0f5526d';
+const expected='464f83f05ca1e317325b08fa1eb909d77b55b24d4d2791ad48a25f40c65df4f7';
 const previous='5db32d70f43aee9bbca09d647f02af80773e582cb20b5f1b9101ba966a5f50b3';
 const commit=process.argv[2];
 if(!/^[a-f0-9]{40}$/.test(commit||''))throw Error('PINNED_COMMIT_REQUIRED');

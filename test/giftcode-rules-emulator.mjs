@@ -52,6 +52,8 @@ test('Firestore enforces one code per account per batch, including atomic races 
  const archive={update:{name:prefix+'gcwGiftcodeArchive/BATCH-A3',fields:{...fields({code:'BATCH-A3',deletedBy:'admin'}),original:{mapValue:{fields:original.fields}}}},updateTransforms:time(['deletedAt'])};
  assert.equal((await commit('admin',[archive,{delete:prefix+'gcwGiftcodes/BATCH-A3'}])).ok,true);
  assert.equal((await db.doc('gcwGiftcodeArchive/BATCH-A3').get()).data().original.amount,1000000);
- newCode.update.name=prefix+'gcwGiftcodes/BATCH-A3';newCode.update.fields.batchId={stringValue:batchB};assert.equal((await commit('admin',[newCode])).ok,false);
+ assert.equal((await commit('admin',[{delete:prefix+'gcwGiftcodeArchive/BATCH-A3'}])).ok,false);
+ const bulk=Array.from({length:100},(_,i)=>({update:{name:prefix+'gcwGiftcodes/BULK-'+String(i).padStart(3,'0'),fields:{...newCode.update.fields,batchId:{stringValue:batchB}}},updateTransforms:time(['createdAt'])}));assert.equal((await commit('admin',bulk)).ok,true);
+ const cleanup=[];for(let i=0;i<4;i++){const id='BULK-'+String(i).padStart(3,'0');const original=await (await fetch(`http://${host}/v1/projects/${project}/databases/(default)/documents/gcwGiftcodes/${id}`,{headers:{Authorization:'Bearer '+jwt('admin')}})).json();cleanup.push({update:{name:prefix+'gcwGiftcodeArchive/'+id,fields:{...fields({code:id,deletedBy:'admin'}),original:{mapValue:{fields:original.fields}}}},updateTransforms:time(['deletedAt'])},{delete:prefix+'gcwGiftcodes/'+id});}const cleared=await commit('admin',cleanup);assert.equal(cleared.ok,true,JSON.stringify(cleared));
  }finally{await deleteApp(app);}
 });
