@@ -10,6 +10,8 @@
     "sync:admin": "node scripts/sync-admin-core.mjs"
   },
   "dependencies": {
+    "@vercel/queue": "0.11.1",
+    "ethers": "6.16.0",
     "firebase-admin": "^14.5.1"
   },
   "devDependencies": {

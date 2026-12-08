@@ -222,3 +222,23 @@ Code cũ được gom theo danh sách `codes` trong audit `giftcode-create`. N�
 Admin có nút **Xóa tất cả code**, cần nhập `XÓA TẤT CẢ` trước khi thực hiện. Nút xử lý toàn bộ collection, không chỉ 250 dòng đang xem, chia transaction 4 mã để tuân thủ hạn mức đọc của Firestore rules và ghi audit từng phần. Chuyển nguyên bản mã đã dùng/chưa dùng vào `gcwGiftcodeArchive` trong cùng transaction rồi xóa khỏi danh sách hoạt động; giao diện từ chối tái tạo tên mã đã lưu trữ. Giữ nguyên số dư, ledger và dấu nhận theo đợt. Nếu mất mạng giữa chừng, các phần đã xóa vẫn có audit; bấm lại để xóa phần còn lại. Chỉ admin được xóa. Việc triển khai tính năng không tự xóa mã.
 
 Trang `goldcoinwind.xyz` chạy GitHub Pages từ `main`, còn Mini App chạy Vercel từ `codex/telegram-mini-app`. Cần cập nhật phần giftcode ở cả hai nhánh để tránh trang admin cũ tạo mã thiếu `batchId` và bị từ chối quyền. Các phần ngoài giftcode của website cũ giữ nguyên.
+
+
+## Rút USDT BEP20 tự động bằng ví riêng
+
+Ví ký cố định: `0x405880a4d238601d212bc58005c8089521d0393a`, chain 56, USDT `0x55d398326f99059ff775485246999027b3197955` (18 decimals). Khóa nằm trong Sensitive Production variable `WITHDRAWAL_PRIVATE_KEY`, không xuất hiện trong HTML, mã Git, log hoặc response API. Server từ chối khóa khác địa chỉ này. `AUTO_WITHDRAW_ENABLED` mặc định false; không ký/gửi khi chưa bật. Duy trì USDT và BNB trong ví. Không dùng cùng ví ký cho chuyển đi ngoài hệ thống khi auto đang hoạt động vì sẽ cạnh tranh nonce; nếu phát hiện nonce đã bị dùng nhưng chưa tìm thấy đúng giao dịch, hệ thống giữ tiền để đối soát, không tạo lệnh trả thứ hai.
+
+Để cấu hình: Vercel → goldcoinwind-telegram → Settings → Environment Variables → thêm key dưới Production/Sensitive; giữ cờ false rồi redeploy. Admin → Nạp/rút & ví → **Kiểm tra rút tự động** để xem khóa có khớp địa chỉ, USDT và BNB (không trả khóa). Khi cấu hình đã được xác minh và sẵn sàng chi trả thật, đổi cờ thành true, redeploy, rồi bấm kiểm tra lại để khởi động vòng phục hồi nền. Hàng đợi Vercel Queues cần hoạt động; lỗi khởi động hàng đợi chặn giữ tiền của yêu cầu mới. Không có giao dịch chi trả thật trong kiểm thử tự động hoặc triển khai mặc định tắt.
+
+Yêu cầu mới đi qua `/api/withdrawals`, dùng Firebase ID token đã kiểm tra thu hồi và kiểm tra nhóm Telegram. Server tự đọc gói đang hoạt động, số dư, hạn mức 2–2000/lượt và tối đa 5000/ngày, cùng hạn mức admin; không nhận số dư/UID/proof từ client. Giữ tiền và ghi private outbox trong một transaction. Yêu cầu auto có status processing, ngăn đường duyệt tay cũ xác nhận đồng thời bằng Firestore rules hiện có. Yêu cầu cũ tiếp tục thủ công; ví trùng từ 3 tài khoản tiếp tục quy trình rà soát hiện tại, không tự bỏ qua.
+
+Worker `api/payment-worker.mjs` đăng ký queue/v2beta, xử lý ngay theo từng yêu cầu, kiểm tra xác nhận lại sau khoảng 3 giây và có tick phục hồi 30 giây. Tick được đặt trước khi nhận giữ tiền và trước khi quét outbox. Khi bật, worker cũng kiểm tra khoản nạp đang chờ bằng bộ xác minh cũ, nên thành viên không phải giữ app mở. Hệ thống không cam kết thời gian blockchain cố định: phải đủ 12 xác nhận canonical mới ghi trả thành công.
+
+Một ví dùng lease và bộ đếm nonce/reservation chung trong Firestore. Giao dịch raw đã ký được lưu trong `gcwPayouts` trước khi broadcast; retry chỉ gửi lại đúng bytes/hash/nonce. USDT và gas cho các giao dịch chưa hoàn tất được dự trữ để không ký quá số dư. Private outbox và wallet state không được client hoặc admin trình duyệt đọc qua Firestore rules. Chỉ sau receipt đúng hash, token, người gửi, người nhận, số tiền và 12 xác nhận mới giảm held, tăng withdrawn và ghi audit/ledger/transfer một lần. Revert đã đủ xác nhận mới tự hoàn số dư và hạn mức ngày. Timeout, receipt bất thường hoặc nonce không rõ không tự hoàn hay ký lệnh thay thế.
+
+Tắt cờ dừng nhận lệnh auto mới và ký/broadcast mới. Lệnh đã có raw vẫn được theo dõi; receipt đã xác nhận vẫn được đối soát. Không tự chuyển đơn đã ký về duyệt tay hoặc hoàn tiền khi chưa xác định kết quả. `reconcile` cần đối soát trực tiếp trên blockchain; không sửa nonce/raw hoặc tự tạo yêu cầu thay thế. Thiếu thanh khoản hoặc gas vượt trần để chờ, không báo đã trả. Các trần tùy chọn `WITHDRAWAL_MAX_GAS_PRICE_WEI` và `WITHDRAWAL_MAX_GAS_FEE_WEI` chỉ giới hạn chi phí BNB; không khấu trừ phí USDT người rút.
+
+Không đổi Firestore rules cho bản này. Kiểm thử local:
+```sh
+FIRESTORE_EMULATOR_HOST=127.0.0.1:14991 node --test test/withdrawals-emulator.mjs
+```
