@@ -184,3 +184,10 @@ Kiểm thử cô lập (không dùng dự án thật): chạy Firestore Emulator
 ```sh
 FIRESTORE_EMULATOR_HOST=127.0.0.1:14985 node --test test/withdraw-rules-emulator.mjs test/bep20-emulator.mjs
 ```
+
+
+## Bỏ bill nạp cũ
+
+Bill hết hạn hoặc đã xác nhận có nút **Bỏ bill cũ** ở đầu phần đơn nạp. API `dismiss` xác minh đúng chủ tài khoản, lưu dấu ẩn và dọn con trỏ đơn đang chờ; không xóa đơn, TXID, sổ ví hoặc hợp đồng. Client bỏ con trỏ localStorage và không tự hiện lại bill đã ẩn khi mở app trên cùng hoặc thiết bị khác.
+
+Bill còn hạn không được bỏ bằng nút này. Bill gói đã hết hạn nhưng còn giữ suất phải quét hết cửa sổ thanh toán trước khi giải phóng; nếu tìm được khoản chuyển hợp lệ thì vẫn kích hoạt gói và gửi thông báo trước khi ẩn bill. Bill nạp ví cũ không giữ suất có thể bỏ ngay mà không cần truy vấn RPC. Dọn bill không đặt lại thời gian chờ tạo đơn mới; giới hạn kiểm tra/tạo đơn và dấu đối chiếu TXID vẫn được giữ. Không cần đổi Firestore rules.
