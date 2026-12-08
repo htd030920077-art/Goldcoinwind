@@ -47,7 +47,7 @@ function publicOrder(order) {
   return { id, uid, amountDue, requestedAmount, address, expiresAtMs, createdAtMs, status, txHash, confirmations,
     chainId: CHAIN, token: TOKEN, minConfirmations: CONFIRMATIONS,
     ...(order.plan?{plan:order.plan,contractId:order.contractId||'',delivery:'plan'}:{}),
-    searchComplete: order.scanFinished === true,
+    searchComplete: order.scanFinished === true, dismissed: !!order.dismissedAt,
     paymentUri: `ethereum:${TOKEN}@56/transfer?address=${address}&uint256=${BigInt(amountDue) * 1000000000000n}` };
 }
 export async function loadOrder(db, uid, id, asAdmin = false) {
@@ -220,4 +220,32 @@ export async function checkOrder({ db, rpc, stamp, uid, id, txHash = '', now = D
     return creditOrder({ db, stamp, uid: order.uid, id, proof });
   }
   return { ...publicOrder(order), expired: now > order.expiresAtMs };
+}
+
+// Archive the invoice display, never delete a payment, transfer or wallet record.
+// A package slot can be released only after the payment window was fully checked.
+export async function dismissOrder({ db, rpc, stamp, uid, id, now = Date.now() }) {
+  const order = await loadOrder(db, uid, id);
+  if (order.dismissedAt) return publicOrder(order);
+  if (order.status === 'pending' && now <= order.expiresAtMs)
+    throw new PublicError(409, 'Bill vẫn còn hạn thanh toán. Hãy kiểm tra hoặc đợi hết hạn trước khi bỏ bill.');
+  if (order.status === 'pending' && order.plan) {
+    const checked = await checkOrder({ db, rpc, stamp, uid, id, now });
+    if (checked.status !== 'confirmed' && checked.status !== 'expired' && !checked.searchComplete)
+      throw new PublicError(409, 'Đang kiểm tra hết thời hạn thanh toán. Hãy bấm kiểm tra lại trước khi bỏ bill.');
+  }
+  return db.runTransaction(async tx => {
+    const ref = db.doc('gcwBep20Orders/' + id), pointerRef = db.doc('gcwBep20Pending/' + uid), stateRef = db.doc('gcwInvestmentState/' + uid);
+    const [saved, pointer, state] = await Promise.all([tx.get(ref), tx.get(pointerRef), tx.get(stateRef)]);
+    const current = saved.data();
+    if (!current || current.uid !== uid) throw new PublicError(404, 'Không tìm thấy đơn nạp của bạn.');
+    if (current.dismissedAt) return publicOrder(current);
+    if (current.status === 'pending' && (now <= current.expiresAtMs || current.plan && !current.scanFinished))
+      throw new PublicError(409, 'Bill chưa được kiểm tra xong. Chưa giải phóng suất gói.');
+    const date = stamp();
+    tx.update(ref, { dismissedAt: date, dismissedBy: uid, updatedAt: date });
+    if (pointer.data()?.id === id) tx.set(pointerRef, { id: '', expiresAtMs: 0, updatedAt: date });
+    if (state.data()?.depositReservation?.id === id) tx.update(stateRef, { depositReservation: null, updatedAt: date });
+    return publicOrder({ ...current, dismissedAt: date });
+  });
 }

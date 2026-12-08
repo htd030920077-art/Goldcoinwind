@@ -1,7 +1,7 @@
 import { requireMembership, membershipResponse } from '../server/membership.mjs';
 import { deliverNotification } from '../server/notifications.mjs';
 import { PublicError } from '../server/telegram.mjs';
-import { checkChain, createOrder, checkOrder, rpcClient } from '../server/bep20.mjs';
+import { checkChain, createOrder, checkOrder, dismissOrder, rpcClient } from '../server/bep20.mjs';
 
 export function makeHandler({ getServices = async () => (await import('../server/firebase.mjs')).services(), getRPC = rpcClient } = {}) {
   return { async fetch(request) {
@@ -26,21 +26,22 @@ export function makeHandler({ getServices = async () => (await import('../server
       if (Number(request.headers.get('content-length')) > 4096) return json({ error: 'Yêu cầu quá lớn.' }, 413);
       const raw = await request.text(); if (Buffer.byteLength(raw) > 4096) return json({ error: 'Yêu cầu quá lớn.' }, 413);
       let body; try { body = JSON.parse(raw); } catch { return json({ error: 'JSON không hợp lệ.' }, 400); }
-      if (!body || !['create', 'check'].includes(body.action)) return json({ error: 'Thao tác không hợp lệ.' }, 400);
+      if (!body || !['create', 'check', 'dismiss'].includes(body.action)) return json({ error: 'Thao tác không hợp lệ.' }, 400);
       const backend = await getServices(); let identity;
       try { identity = await backend.auth.verifyIdToken(bearer, true); } catch { return json({ error: 'Phiên đăng nhập đã hết hạn hoặc bị khóa.' }, 401); }
       if (!identity.uid || identity.firebase?.sign_in_provider === 'anonymous') return json({ error: 'Tài khoản không hợp lệ.' }, 403);
    await requireMembership(backend,identity);
-      const now = Date.now(), limit = body.action === 'create' ? 8000 : 5000;
+      const now = Date.now(), limit = body.action === 'create' ? 8000 : body.action === 'dismiss' ? 1000 : 5000;
       await backend.db.runTransaction(async tx => {
         const ref = backend.db.doc('gcwBep20Rate/' + identity.uid), old = await tx.get(ref);
-        if (old.exists && now - old.data().lastAt < limit) throw new PublicError(429, 'Hãy chờ vài giây trước khi kiểm tra lại.');
-        tx.set(ref, { lastAt: now });
+        const previous=old.data()||{},field=body.action==='dismiss'?'lastDismissAt':body.action==='create'?'lastCreateAt':'lastAt';
+        if (previous[field] && now - previous[field] < limit) throw new PublicError(429, 'Hãy chờ vài giây trước khi kiểm tra lại.');
+        tx.set(ref, { ...previous,[field]:now,...(body.action!=='dismiss'?{lastAt:now}:{}) });
       });
       const rpc = getRPC();
       if (body.action === 'create') return json(await createOrder({ ...backend, rpc, uid: identity.uid, id: body.id, value: body.amount, packageId:body.packageId }));
       const admin = await backend.db.doc('gcwAdmins/' + identity.uid).get();
-      const result = await checkOrder({ ...backend, rpc, uid: identity.uid, id: body.id, txHash: body.txHash || '', asAdmin: admin.data()?.enabled === true });
+      const result = body.action === 'dismiss' ? await dismissOrder({...backend,rpc,uid:identity.uid,id:body.id,now}) : await checkOrder({ ...backend, rpc, uid: identity.uid, id: body.id, txHash: body.txHash || '', asAdmin: admin.data()?.enabled === true });
       if (result.status === 'confirmed') await deliverNotification(backend, 'deposit-' + result.id);
       return json(result);
     } catch (error) {

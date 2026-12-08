@@ -57,3 +57,7 @@
 #gw-suite .f1-empty p{font-size:12px;line-height:1.7;margin:0}
 @media(max-width:350px){#gw-suite .deposit-tier{padding:12px 10px}#gw-suite .deposit-tier-price{font-size:23px}#gw-suite .f1-dialog-header{padding:18px 14px 14px}#gw-suite .f1-dialog-tools{padding:0 14px 14px}#gw-suite .f1-results{padding-left:14px;padding-right:14px}#gw-suite .f1-member{gap:8px}#gw-suite .f1-deposit-status{font-size:9px;padding:5px 6px}}
 @media(prefers-reduced-motion:reduce){#gw-suite .deposit-tier{transition:none}}
+
+#gw-suite .deposit-bill-tools{padding:13px;border:1px solid #eadfce;background:#fffbf4;border-radius:14px;margin:15px 0}
+#gw-suite .deposit-bill-tools small{display:block;font-size:11px;line-height:1.6;color:#82715b;margin-top:8px}
+#gw-suite .deposit-bill-tools button{margin:0;background:white;color:#85613e;border-color:#e4d6bf}

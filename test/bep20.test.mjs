@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createOrder, verifyTransfer, creditOrder, checkOrder, TOKEN, TRANSFER } from '../server/bep20.mjs';
+import { createOrder, verifyTransfer, creditOrder, checkOrder, dismissOrder, TOKEN, TRANSFER } from '../server/bep20.mjs';
 import { makeHandler } from '../api/bep20-deposit.mjs';
 
 const now = Date.parse('2026-12-04T00:00:00Z'), id = 'BEP-11111111-1111-1111-1111-111111111111';
@@ -118,4 +118,52 @@ test('slot reservations survive expiry until the chain is fully scanned, then re
  f.setCanonical({hash:blockHash,timestamp:'0x'+BigInt((now+1801000)/1000).toString(16)});
  f.setHead('0x80');const rpc=async(m,p)=>m==='eth_getLogs'?[]:f.rpc(m,p);
  await checkOrder({...f,rpc,uid:'member',id,now:now+1802000});assert.equal(f.rows.get('gcwInvestmentState/member').depositReservation,null);assert.equal(f.rows.get('gcwBep20Orders/'+id).status,'expired');assert.equal(f.rows.has('gcwContracts/order-'+id),false);assert.equal(f.rows.get('gcwPlayers/member').balance,0);
+});
+
+test('old legacy invoices can be dismissed immediately without deleting receipts or changing balances',async()=>{
+ const f=fixture();f.rows.set('gcwBep20Orders/'+id,f.order);f.rows.set('gcwBep20Pending/member',{id,expiresAtMs:f.order.expiresAtMs});f.rows.set('gcwPlayers/member/ledger/existing',{amount:123,type:'Package return'});
+ const args={...f,uid:'member',id,now:f.order.expiresAtMs+1,rpc:async()=>{throw Error('legacy dismissal must not need RPC');}};
+ const a=await dismissOrder(args),b=await dismissOrder(args);assert.equal(a.dismissed,true);assert.equal(b.dismissed,true);
+ assert.equal(f.rows.get('gcwBep20Orders/'+id).status,'pending');assert.equal(f.rows.get('gcwBep20Pending/member').id,'');assert.equal(f.rows.get('gcwPlayers/member').balance,0);assert.equal(f.rows.get('gcwPlayers/member/ledger/existing').amount,123);
+ const fresh=await createOrder({...f,uid:'member',id:otherID,now:args.now,value:'10',packageId:'special-dec5-2026',random:()=>456});assert.equal(fresh.id,otherID);
+});
+test('live, foreign and nonexistent invoices cannot be dismissed',async()=>{
+ const f=fixture();f.rows.set('gcwBep20Orders/'+id,f.order);
+ await assert.rejects(dismissOrder({...f,uid:'member',id,now}),e=>e.status===409);
+ await assert.rejects(dismissOrder({...f,uid:'other',id,now:now+3600000}),e=>e.status===404);
+ await assert.rejects(dismissOrder({...f,uid:'member',id:otherID,now:now+3600000}),e=>e.status===404);
+ assert.equal(f.rows.get('gcwBep20Orders/'+id).dismissedAt,undefined);
+});
+test('dismissing a confirmed invoice preserves receipts, packages and a newer pending reservation',async()=>{
+ const f=fixture();f.rows.set('gcwBep20Orders/'+id,{...f.order,status:'confirmed'});f.rows.set('gcwBep20Pending/member',{id:otherID,expiresAtMs:now+3600000});f.rows.set('gcwInvestmentState/member',{uid:'member',active:['paid-package'],depositReservation:{id:otherID}});f.rows.set('gcwTransfers/BSC-'+txHash,{uid:'member',requestId:id});
+ await dismissOrder({...f,uid:'member',id,now});assert.equal(f.rows.get('gcwBep20Orders/'+id).status,'confirmed');assert.ok(f.rows.has('gcwTransfers/BSC-'+txHash));assert.equal(f.rows.get('gcwBep20Pending/member').id,otherID);assert.equal(f.rows.get('gcwInvestmentState/member').depositReservation.id,otherID);assert.deepEqual(f.rows.get('gcwInvestmentState/member').active,['paid-package']);
+});
+test('an expired package invoice must finish scanning before dismissal releases its slot',async()=>{
+ const f=fixture(),created=globalThis.GWPlans.OPEN_AT+1000;
+ await createOrder({...f,uid:'member',id,value:'7',packageId:'daily-7-v1',now:created,random:()=>123});
+ const noLogs=async(m,p)=>m==='eth_getLogs'?[]:f.rpc(m,p);
+ await assert.rejects(dismissOrder({...f,rpc:noLogs,uid:'member',id,now:created+1800001}),e=>e.status===409);
+ assert.equal(f.rows.get('gcwInvestmentState/member').depositReservation.id,id);assert.equal(f.rows.get('gcwBep20Orders/'+id).dismissedAt,undefined);
+ f.setHead('0x80');f.setCanonical({hash:blockHash,timestamp:'0x'+BigInt((created+1801000)/1000).toString(16)});
+ const done=await dismissOrder({...f,rpc:noLogs,uid:'member',id,now:created+1802000});assert.equal(done.dismissed,true);assert.equal(f.rows.get('gcwBep20Orders/'+id).status,'expired');assert.equal(f.rows.get('gcwInvestmentState/member').depositReservation,null);assert.equal(f.rows.has('gcwContracts/order-'+id),false);assert.equal(f.rows.get('gcwPlayers/member').balance,0);
+});
+test('a real timely payment found while dismissing activates the package before the bill is archived',async()=>{
+ const f=fixture(),created=globalThis.GWPlans.OPEN_AT+1000;
+ await createOrder({...f,uid:'member',id,value:'7',packageId:'daily-7-v1',now:created,random:()=>123});
+ const receipt=f.receipt();receipt.blockNumber='0x71';receipt.logs[0].data='0x'+(7000123n*1000000000000n).toString(16);f.setHead('0x80');f.setCanonical({hash:blockHash,timestamp:'0x'+BigInt((created+1000)/1000).toString(16)});
+ const done=await dismissOrder({...f,uid:'member',id,now:created+1802000});assert.equal(done.status,'confirmed');assert.equal(done.dismissed,true);assert.equal(f.rows.get('gcwContracts/order-'+id).status,'active');assert.equal(f.rows.get('gcwPlayers/member').balance,0);assert.ok(f.rows.has('gcwTransfers/BSC-'+txHash));assert.ok(f.rows.has('gcwNotificationOutbox/deposit-'+id));
+});
+test('the dismiss endpoint verifies authentication and does not trust a spoofed member ID',async()=>{
+ const f=fixture();f.rows.set('gcwBep20Orders/'+id,f.order);const handler=makeHandler({getServices:async()=>({...f,auth:{verifyIdToken:async(token,revoked)=>{assert.equal(revoked,true);return {uid:'other'};}}}),getRPC:()=>f.rpc});
+ const req=token=>handler.fetch(new Request('https://test/api/bep20-deposit',{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+'x'.repeat(30)}:{})},body:JSON.stringify({action:'dismiss',id,uid:'member'})}));
+ assert.equal((await req(false)).status,401);assert.equal((await req(true)).status,404);assert.equal(f.rows.get('gcwBep20Orders/'+id).dismissedAt,undefined);
+});
+
+test('dismissing an old bill allows immediate creation of a fresh invoice without resetting check/create protection',async()=>{
+ const f=fixture();f.rows.set('gcwBep20Orders/'+id,f.order);f.rows.set('gcwBep20Rate/member',{lastAt:Date.now()});
+ const handler=makeHandler({getServices:async()=>({...f,auth:{verifyIdToken:async()=>({uid:'member'})}}),getRPC:()=>f.rpc});
+ const req=body=>handler.fetch(new Request('https://test/api/bep20-deposit',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+'x'.repeat(30)},body:JSON.stringify(body)}));
+ assert.equal((await req({action:'dismiss',id})).status,200);
+ assert.equal((await req({action:'create',id:otherID,amount:'10',packageId:'special-dec5-2026'})).status,200);
+ assert.equal((await req({action:'create',id:otherID,amount:'10',packageId:'special-dec5-2026'})).status,429);
 });
