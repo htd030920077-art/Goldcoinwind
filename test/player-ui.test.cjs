@@ -17,6 +17,13 @@ export async function getDocs(){return {docs:[],size:0}}
 export async function runTransaction(db,fn){return fn({get:getDoc,set(){},update(){}})}
 `;
 
+function captureUI(w,name){
+ const node=w.document.documentElement.cloneNode(true);for(const el of [...node.querySelectorAll('script,link[rel=stylesheet]')])el.remove();
+ const style=w.document.createElement('style');style.textContent=fs.readFileSync(root+'/member-panels.css','utf8');node.querySelector('head').append(style);
+ const open=w.document.createElement('script');open.textContent='for(const d of document.querySelectorAll("dialog[open]")){d.removeAttribute("open");d.showModal();}';node.querySelector('body').append(open);
+ fs.mkdirSync(process.env.GW_UI_CAPTURE_DIR,{recursive:true});fs.writeFileSync(process.env.GW_UI_CAPTURE_DIR+'/'+name+'.html','<!DOCTYPE html>'+node.outerHTML);
+}
+
 test('player UI with mocked Telegram and Firebase services',async()=>{
 for(const mode of ['outside','inside','error','html-error','membership']){
  const dom=new JSDOM(fs.readFileSync(root+'/index.html','utf8'),{url:'https://gcw.test/',runScripts:'outside-only',pretendToBeVisual:true});
@@ -51,6 +58,14 @@ for(const mode of ['outside','inside','error','html-error','membership']){
 
   click('button[data-tab=me]');assert.match(w.document.querySelector('main').textContent,/@duc/);
   click('button[data-tab=friends]');assert.equal(w.document.querySelector('textarea[readonly]').value,'https://t.me/GoldCoinWin_bot?startapp=ref_GCWtg-12345');
+  w.GWSpark.team=[{id:'tg-101',uid:'tg-101',name:'An <script>unsafe</script>',funded:true,parent:'tg-12345'},{id:'tg-202',uid:'tg-202',name:'Bình',funded:false,parent:'tg-12345'},{id:'tg-303',uid:'tg-303',name:'Hidden F2',funded:true,parent:'tg-101'}];
+  click('button[data-tab=friends]');assert.ok(!w.document.querySelector('main').textContent.includes('Bình'),'member rows stay inside the popup');
+  click('[data-action=open-f1]');const friendsPopup=w.document.querySelector('#gw-f1-friends');assert.equal(friendsPopup.open,true);assert.equal(friendsPopup.querySelectorAll('.f1-member').length,2);assert.equal(friendsPopup.querySelectorAll('.f1-deposit-status.paid').length,1);assert.equal(friendsPopup.querySelectorAll('.f1-deposit-status.unpaid').length,1);assert.equal(friendsPopup.querySelector('script'),null);assert.ok(!friendsPopup.textContent.includes('Hidden F2'));
+  const search=friendsPopup.querySelector('[data-f1-search]');search.value='GCWtg-202';search.dispatchEvent(new w.Event('input',{bubbles:true}));assert.equal(friendsPopup.querySelectorAll('.f1-member').length,1);assert.match(friendsPopup.textContent,/Bình/);
+  w.GWSpark.team[1].funded=true;w.dispatchEvent(new w.Event('gw-data-changed'));assert.equal(friendsPopup.querySelectorAll('.f1-deposit-status.paid').length,1);assert.equal(search.value,'GCWtg-202');
+  search.value='999999';search.dispatchEvent(new w.Event('input',{bubbles:true}));assert.ok(friendsPopup.querySelector('.f1-empty'));search.value='';search.dispatchEvent(new w.Event('input',{bubbles:true}));
+  if(process.env.GW_UI_CAPTURE_DIR){w.GWSpark.team[1].funded=false;w.dispatchEvent(new w.Event('gw-data-changed'));captureUI(w,'f1-popup');}
+  w.__back();assert.equal(friendsPopup.open,false);click('[data-action=open-f1]');click('[data-action=close-f1]');assert.equal(friendsPopup.open,false);
   click('button[data-action=share]');await new Promise(r=>setTimeout(r,10));assert.match(w.__links[0],/^https:\/\/t.me\/share\/url/);
   w.__back();assert.equal(w.document.querySelector('button[data-tab=home]').className,'active');
   assert.equal(w.document.querySelectorAll('[data-promo-open]').length,4);
@@ -64,7 +79,9 @@ for(const mode of ['outside','inside','error','html-error','membership']){
   const payment={id:'BEP-11111111-1111-1111-1111-111111111111',uid:'tg-12345',amountDue:10000123,requestedAmount:10000000,address:'0x'+'1'.repeat(40),status:'pending',expiresAtMs:Date.now()+1800000,paymentUri:'ethereum:test',plan:w.GWPlans.quote(w.GWPlans.SPECIAL,{config:{specialEnabled:true}})};
   const paymentCalls=[];w.fetch=async(url,options)=>{const body=JSON.parse(options.body);paymentCalls.push(body);assert.equal(options.headers.Authorization,'Bearer test-id-token');return {ok:true,json:async()=>({...payment,status:body.action==='check'?'confirmed':'pending'})};};
   w.GWCloud.state.config.specialEnabled=true;click('button[data-tab=products]');click('[data-action=buy-special]');
-  assert.match(w.document.querySelector('#gw-status').textContent,/Fund your wallet/);
+  assert.match(w.document.querySelector('#gw-status').textContent,/Choose this package payment tier/);
+  assert.equal(w.document.querySelector('[data-form=auto-deposit] select'),null);assert.ok(w.document.querySelectorAll('.deposit-tier-option').length>=4);assert.equal(w.document.querySelector('[name=packageId][value="daily-7-v1"]').disabled,true);
+  if(process.env.GW_UI_CAPTURE_DIR)captureUI(w,'deposit-tiers');
   const deposit=w.document.querySelector('[data-form=auto-deposit]');assert.ok(deposit,JSON.stringify({errors,html:w.document.querySelector('main').innerHTML.slice(0,1600),config:w.GWCloud.state.config.autoBep20Enabled,status:w.document.querySelector('#gw-status').textContent}));deposit.elements.packageId.value='special-dec5-2026';deposit.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
   await new Promise(r=>setTimeout(r,30));assert.ok(paymentCalls[0],JSON.stringify({errors,status:w.document.querySelector('#gw-status').textContent,valid:deposit.checkValidity()}));assert.equal(paymentCalls[0].action,'create');assert.equal(paymentCalls[0].amount,'10');assert.equal(paymentCalls[0].packageId,'special-dec5-2026');
   assert.match(w.document.querySelector('main').textContent,/10.000123/);assert.match(w.document.querySelector('main').textContent,/no wallet credit/);assert.ok(w.document.querySelector('#bep20-qr svg'));
