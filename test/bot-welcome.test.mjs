@@ -1,7 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {welcomeReply,webhookSecret,configureBot,WEBHOOK_URL,DESCRIPTION,SHORT_DESCRIPTION} from '../server/bot-welcome.mjs';
-import webhook from '../api/telegram-webhook.mjs';
+import {makeHandler as makeWebhook} from '../api/telegram-webhook.mjs';
+const webhook=makeWebhook({register:async()=>{}});
 import {makeHandler} from '../api/telegram-bot-setup.mjs';
 const token='123456:test-token-for-local-tests',now=Date.now();
 const update=(text='/start')=>({update_id:123,message:{message_id:2,date:Math.floor(now/1000),text,chat:{id:123,type:'private'},from:{id:123,first_name:'<Alice & Bob>',is_bot:false}}});

@@ -42,6 +42,20 @@
           "topic": "gcw-payment-processing"
         }
       ]
+    },
+    "api/broadcast-worker.mjs": {
+      "includeFiles": "server/**",
+      "maxDuration": 60,
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "gcw-launch-announcement"
+        }
+      ]
+    },
+    "api/broadcast-status.mjs": {
+      "includeFiles": "server/**",
+      "maxDuration": 30
     }
   }
 }
