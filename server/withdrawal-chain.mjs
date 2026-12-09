@@ -1,6 +1,6 @@
 import {Wallet,Transaction,Interface,keccak256,getAddress} from 'ethers';
 import {CHAIN,TOKEN,TRANSFER,CONFIRMATIONS,rpcClient} from './bep20.mjs';
-export const PAYOUT_ADDRESS='0x405880a4d238601d212bc58005c8089521d0393a';
+export const PAYOUT_ADDRESS='0xc339da74db985998bf578fc107770de5edc39d06';
 const token=new Interface(['function transfer(address to,uint256 amount) returns (bool)','function balanceOf(address owner) view returns (uint256)']);
 const quantity=v=>{if(!/^0x[0-9a-f]+$/i.test(v||''))throw Error('INVALID_CHAIN_RESPONSE');return BigInt(v);};
 export const atoms=micros=>BigInt(micros)*1000000000000n;
