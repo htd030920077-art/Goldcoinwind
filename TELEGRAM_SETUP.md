@@ -242,3 +242,14 @@ Không đổi Firestore rules cho bản này. Kiểm thử local:
 ```sh
 FIRESTORE_EMULATOR_HOST=127.0.0.1:14991 node --test test/withdrawals-emulator.mjs
 ```
+
+
+## Gửi poster tiếng Anh lúc ra mắt
+
+Chiến dịch cố định `launch-en-20261210` bắt đầu lúc 00:00 ngày 10/12/2026 UTC+1 = 23:00 ngày 09/12/2026 UTC. Ảnh được lưu nguyên bản tại `assets/launch-poster-en-3c2126a7.png`, SHA256 `3c2126a7acf2f8a73e3782aabf7e6072c795c6b923a9744d56e0e4cf2d8445b0`. Bot chính @GoldCoinWin_bot gửi sendPhoto kèm nút mở Mini App. Không gửi thử ảnh quảng bá trước giờ hẹn.
+
+Webhook lưu riêng chat private đã dùng /start, /help hoặc /open vào `gcwBotSubscribers`. Tiện ích một lần `scripts/schedule-launch-poster-once.mjs <pinned-commit>` xác minh bot, môi trường, commit và checksum ảnh, bổ sung tài khoản tg-ID có sẵn trong app nhưng không bật lại contact đã chặn bot, rồi đặt lịch vào Vercel Queues. Tiện ích không là build hook thường xuyên. Telegram không cung cấp danh sách lịch sử toàn bộ người đã Start: người chỉ Start trước khi có registry và chưa mở app không thể tự truy hồi; cần tương tác lại để được ghi nhận.
+
+Worker riêng `gcw-launch-announcement` độc lập với cờ tự động rút. Có kiểm tra giờ hẹn tại cả dispatch và deliver, đóng băng người nhận đủ điều kiện tại thời điểm gửi, giới hạn lịch phát khoảng 20 người/giây và theo retry_after khi Telegram trả 429. Bắt đầu vào giờ hẹn, không hứa mọi tài khoản nhận đồng thời. Gửi được lưu theo campaign/chat, không tạo chiến dịch mới khi retry. Timeout hoặc kết quả không rõ để uncertain và không tự gửi lại, tránh tin trùng; 403/chat không tồn tại thì skipped và tắt contact. Sau cùng ghi các số liệu sent/skipped/failed/uncertain. Không đọc hoặc thay đổi số dư, giao dịch hay private key của ví.
+
+`GET /api/broadcast-status` chỉ trả lịch và thống kê tổng hợp, không trả chat ID, token hay dữ liệu cá nhân. Trạng thái completed nghĩa là mọi người nhận trong danh sách đã có kết quả cuối, không nhất thiết tất cả đã nhận: phải xem từng bộ đếm. Các collection điều phối và deliveries chỉ server truy cập theo rules mặc định từ chối; không thay Firestore rules.
