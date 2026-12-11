@@ -56,6 +56,10 @@
     "api/broadcast-status.mjs": {
       "includeFiles": "server/**",
       "maxDuration": 30
+    },
+    "api/admin-broadcasts.mjs": {
+      "includeFiles": "server/**",
+      "maxDuration": 60
     }
   }
 }
