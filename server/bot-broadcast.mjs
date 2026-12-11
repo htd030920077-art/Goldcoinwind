@@ -55,7 +55,8 @@ async function deliver({db,stamp,schedule,now,token,send},id){
 }
 export async function runBroadcastJob(message,{db,stamp,schedule,token=process.env.TELEGRAM_BOT_TOKEN,send=sendPoster,now=Date.now()}={}){
  if(!message||message.campaignId!==CAMPAIGN_ID||!['dispatch','deliver','sweep'].includes(message.type))return;
- if(!token)throw Error('BROADCAST_BOT_NOT_CONFIGURED');const c=(await root(db).get()).data();assertCampaign(c);if(c.status==='completed')return;
+ if(!token)throw Error('BROADCAST_BOT_NOT_CONFIGURED');const c=(await root(db).get()).data();assertCampaign(c);if(['completed','expired','cancelled'].includes(c.status))return;
+ if(now>DUE_AT+86400000){await root(db).update({status:'expired',updatedAt:stamp()});return;}
  if(now<DUE_AT){await schedule(message,{delay:Math.ceil((DUE_AT-now)/1000),key:`${CAMPAIGN_ID}:${message.type}:${message.chatId||''}:due`});return;}
  const context={db,stamp,schedule,now,token,send};
  if(message.type==='dispatch')await dispatch(context);else if(message.type==='deliver')await deliver(context,String(message.chatId));else{
